@@ -471,41 +471,19 @@ namespace CodexUsageOverlay
             }
         }
 
-        private static string BuildDisplayText(UsageData usage, int availableTextWidth)
+        internal static string BuildDisplayText(UsageData usage, int availableTextWidth)
         {
             bool hasQuotaData = usage.RateLimitStatus != "待刷新";
-            string shortQuota = BuildShortQuotaText(usage, hasQuotaData);
-            string weeklyQuota = BuildWeeklyQuotaText(usage, hasQuotaData);
             string tokensText = !String.IsNullOrWhiteSpace(usage.ProfileTokensText)
                 ? usage.ProfileTokensText
                 : "待刷新";
 
             System.Collections.Generic.List<string> sections = new System.Collections.Generic.List<string>();
-            if (availableTextWidth >= 500)
-            {
-                sections.Add(shortQuota);
-                sections.Add(weeklyQuota);
-                if (IsAbnormalRateLimitStatus(usage.RateLimitStatus))
-                    sections.Add(usage.RateLimitStatus);
-                if (usage.AvailableResetCredits.HasValue)
-                    sections.Add("重置券 " + usage.AvailableResetCredits.Value.ToString(CultureInfo.InvariantCulture));
-                sections.Add(tokensText + " Token");
-                return String.Join("   ", sections.ToArray());
-            }
-
-            if (availableTextWidth >= 390)
-            {
-                sections.Add(shortQuota);
-                sections.Add(weeklyQuota);
-                if (usage.AvailableResetCredits.HasValue)
-                    sections.Add("重置券 " + usage.AvailableResetCredits.Value.ToString(CultureInfo.InvariantCulture));
-                sections.Add(tokensText + " Token");
-                return String.Join("   ", sections.ToArray());
-            }
-
-            sections.Add(shortQuota);
-            sections.Add(weeklyQuota);
-            if (IsAbnormalRateLimitStatus(usage.RateLimitStatus))
+            if (usage.ShowShortQuota)
+                sections.Add(BuildShortQuotaText(usage, hasQuotaData));
+            sections.Add(BuildWeeklyQuotaText(usage, hasQuotaData));
+            if ((availableTextWidth >= 500 || availableTextWidth < 390) &&
+                IsAbnormalRateLimitStatus(usage.RateLimitStatus))
                 sections.Add(usage.RateLimitStatus);
             if (usage.AvailableResetCredits.HasValue)
                 sections.Add("重置券 " + usage.AvailableResetCredits.Value.ToString(CultureInfo.InvariantCulture));
@@ -523,16 +501,7 @@ namespace CodexUsageOverlay
 
         private static string BuildShortQuotaText(UsageData usage, bool hasQuotaData)
         {
-            string label = "5小时";
-            if (usage.ShortWindowMinutes.HasValue && usage.ShortWindowMinutes.Value > 0)
-            {
-                long minutes = usage.ShortWindowMinutes.Value;
-                label = minutes % 60 == 0
-                    ? (minutes / 60).ToString(CultureInfo.InvariantCulture) + "小时"
-                    : minutes.ToString(CultureInfo.InvariantCulture) + "分钟";
-            }
-
-            string result = label + " " + FormatRemaining(usage.ShortRemaining, hasQuotaData);
+            string result = GetShortWindowLabel(usage) + " " + FormatRemaining(usage.ShortRemaining, hasQuotaData);
             if (HasResetText(usage.ShortResetText))
                 result += " · " + FormatResetText(usage.ShortResetText);
             return result;
@@ -666,11 +635,12 @@ namespace CodexUsageOverlay
         {
             int canvasWidth = CanvasWidth;
             float baseSize = OverlaySettings.ClampFontSize(visualSettings.FontSize);
-            string shortLabel = GetShortWindowLabel(displayUsage);
-            string shortRemaining = FormatRemaining(
-                displayUsage.ShortRemaining,
-                displayUsage.RateLimitStatus != "待刷新");
-            string shortReset = HasResetText(displayUsage.ShortResetText)
+            bool showShort = displayUsage.ShowShortQuota;
+            string shortLabel = showShort ? GetShortWindowLabel(displayUsage) : String.Empty;
+            string shortRemaining = showShort
+                ? FormatRemaining(displayUsage.ShortRemaining, displayUsage.RateLimitStatus != "待刷新")
+                : String.Empty;
+            string shortReset = showShort && HasResetText(displayUsage.ShortResetText)
                 ? FormatResetText(displayUsage.ShortResetText)
                 : String.Empty;
             string weeklyRemaining = FormatRemaining(
@@ -734,24 +704,27 @@ namespace CodexUsageOverlay
                 int tokenWidth = tokenLabelWidth + textGap + tokenValueWidth;
                 int radarWidth = radarDotSize + radarDotGap + radarTextWidth;
                 int dividerBlock = dividerPadding * 2 + 1;
-                int contentWidth = shortWidth + dividerBlock + weeklyWidth + dividerBlock + creditsWidth +
+                int contentWidth = (showShort ? shortWidth + dividerBlock : 0) +
+                    weeklyWidth + dividerBlock + creditsWidth +
                     dividerBlock + tokenWidth + dividerBlock + radarWidth + dividerBlock + gearSize;
                 measuredHeaderContentWidth = contentWidth;
                 int x = OverlayInteraction.GetCenteredContentLeft(
                     canvasWidth, contentWidth, ScaleHeaderSpacing(HeaderRightOffset));
                 int mainStart = x;
 
-                x = DrawHeaderText(graphics, shortLabel, normalFont, textBrush, near, x, shortLabelWidth);
-                x += textGap;
-                x = DrawHeaderText(graphics, shortRemaining, strongFont, textBrush, near,
-                    x, shortRemainingWidth);
-                if (shortResetWidth > 0)
+                if (showShort)
                 {
+                    x = DrawHeaderText(graphics, shortLabel, normalFont, textBrush, near, x, shortLabelWidth);
                     x += textGap;
-                    x = DrawHeaderText(graphics, shortReset, normalFont, textBrush, near, x, shortResetWidth);
+                    x = DrawHeaderText(graphics, shortRemaining, strongFont, textBrush, near,
+                        x, shortRemainingWidth);
+                    if (shortResetWidth > 0)
+                    {
+                        x += textGap;
+                        x = DrawHeaderText(graphics, shortReset, normalFont, textBrush, near, x, shortResetWidth);
+                    }
+                    x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
                 }
-
-                x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
 
                 x = DrawHeaderText(graphics, "周", normalFont, textBrush, near, x, weeklyLabelWidth);
                 x += textGap;
@@ -1806,6 +1779,9 @@ namespace CodexUsageOverlay
                         if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out updated)) result.UpdatedUtc = updated;
                     }
                 }
+                // Older builds persisted the previous short window even for weekly-only plans.
+                if (!result.ShowShortQuota && result.ClearShortQuota())
+                    Save(path, result);
             }
             catch
             {

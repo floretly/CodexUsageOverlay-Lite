@@ -18,7 +18,7 @@ Codex Usage Overlay Lite 运行在 Windows 桌面上，不修改 Codex 主程序
 - 默认字号下基础宽度为 720 px，并会按实际内容和字号自动扩展；组件窗口保持居中，内容组在中心基础上做轻微右移的光学校正。
 - 标题栏外层背景完全透明；短周期额度、周额度、重置券、Token 和重置雷达采用同基线纯文本分区显示，关键数值使用粗体，所有标题栏文字颜色继续由“外观”和“自定义颜色”设置统一控制。
 - 设置入口以浅灰齿轮常驻显示在状态文字右侧，并使用细分隔线与雷达状态区分。
-- 显示 5 小时额度及重置时间、周剩余及周重置时间和重置券。
+- Plus 显示 5 小时和周剩余额度及各自的重置时间。Pro 和 Pro Lite 只显示周剩余额度及周重置时间，切换时清除旧的 5 小时数据。重置券、Token 和雷达照常显示。
 - 可右键主用量区域退出 Overlay；不会关闭 Codex。
 - 雷达提示关闭后会记住当前公告；只有出现新的公告时才会再次显示，可点击主栏右侧雷达按钮手动重新打开。
 
@@ -71,10 +71,10 @@ Codex Usage Overlay Lite 运行在 Windows 桌面上，不修改 Codex 主程序
 从本仓库的 [Releases](https://github.com/floretly/CodexUsageOverlay-Lite/releases) 下载当前安装包：
 
 直接下载：
-https://github.com/floretly/CodexUsageOverlay-Lite/releases/download/v1.0.17/CodexUsageOverlay-Lite-Setup-1.0.17.exe
+https://github.com/floretly/CodexUsageOverlay-Lite/releases/download/v1.0.18/CodexUsageOverlay-Lite-Setup-1.0.18.exe
 
 ```text
-CodexUsageOverlay-Lite-Setup-1.0.17.exe
+CodexUsageOverlay-Lite-Setup-1.0.18.exe
 ```
 
 SHA-256 校验值在同一 Release 的 `SHA256SUMS.txt` 中。
@@ -95,7 +95,7 @@ SHA-256 校验值在同一 Release 的 `SHA256SUMS.txt` 中。
 静默安装参数：
 
 ```powershell
-.\CodexUsageOverlay-Lite-Setup-1.0.17.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+.\CodexUsageOverlay-Lite-Setup-1.0.18.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 ```
 
 ### 从源码构建

@@ -26,6 +26,28 @@ namespace CodexUsageOverlay
         public string LastError = String.Empty;
         public DateTime UpdatedUtc = DateTime.MinValue;
 
+        // Cached snapshots contain Plan but not the incoming field-presence flags.
+        public bool ShowShortQuota
+        {
+            get
+            {
+                string plan = (Plan ?? String.Empty).Trim();
+                return !String.Equals(plan, "pro", StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(plan, "prolite", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        internal bool ClearShortQuota()
+        {
+            bool changed = ShortRemaining.HasValue || ShortWindowMinutes.HasValue ||
+                ShortResetText != "待刷新";
+            ShortRemaining = null;
+            ShortWindowMinutes = null;
+            ShortResetText = "待刷新";
+            HasShortRemaining = HasShortWindowMinutes = HasShortResetText = false;
+            return changed;
+        }
+
         public UsageData Clone()
         {
             return (UsageData)MemberwiseClone();
@@ -47,20 +69,27 @@ namespace CodexUsageOverlay
                 target.Plan = incoming.Plan;
                 changed = true;
             }
-            if (incoming.HasShortRemaining && target.ShortRemaining != incoming.ShortRemaining)
+            if (!target.ShowShortQuota)
             {
-                target.ShortRemaining = incoming.ShortRemaining;
-                changed = true;
+                changed |= target.ClearShortQuota();
             }
-            if (incoming.HasShortWindowMinutes && target.ShortWindowMinutes != incoming.ShortWindowMinutes)
+            else
             {
-                target.ShortWindowMinutes = incoming.ShortWindowMinutes;
-                changed = true;
-            }
-            if (incoming.HasShortResetText && target.ShortResetText != incoming.ShortResetText)
-            {
-                target.ShortResetText = incoming.ShortResetText;
-                changed = true;
+                if (incoming.HasShortRemaining && target.ShortRemaining != incoming.ShortRemaining)
+                {
+                    target.ShortRemaining = incoming.ShortRemaining;
+                    changed = true;
+                }
+                if (incoming.HasShortWindowMinutes && target.ShortWindowMinutes != incoming.ShortWindowMinutes)
+                {
+                    target.ShortWindowMinutes = incoming.ShortWindowMinutes;
+                    changed = true;
+                }
+                if (incoming.HasShortResetText && target.ShortResetText != incoming.ShortResetText)
+                {
+                    target.ShortResetText = incoming.ShortResetText;
+                    changed = true;
+                }
             }
             if (incoming.HasWeeklyRemaining && target.WeeklyRemaining != incoming.WeeklyRemaining)
             {

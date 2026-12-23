@@ -6,7 +6,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
-& $compiler /nologo /target:exe /optimize+ /platform:anycpu `
+& $compiler /nologo /target:exe /optimize+ /platform:anycpu /main:ResetRadarTests `
     "/out:$outputDir\ResetRadarTests.exe" `
     /reference:System.dll `
     /reference:System.Core.dll `
@@ -22,7 +22,10 @@ New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
     (Join-Path $projectRoot 'UsageTrustPolicy.cs') `
     (Join-Path $projectRoot 'CodexAppServerClient.cs') `
     (Join-Path $projectRoot 'GitHubReleaseUpdateService.cs') `
+    (Join-Path $projectRoot 'UpdateInstaller.cs') `
     (Join-Path $projectRoot 'ResetRadarService.cs') `
+    (Join-Path $projectRoot 'ResetRadarBannerForm.cs') `
+    (Join-Path $projectRoot 'Program.cs') `
     (Join-Path $projectRoot 'tests\RenderingCompatibilityTests.cs') `
     (Join-Path $projectRoot 'tests\OverlayInteractionTests.cs') `
     (Join-Path $projectRoot 'tests\UsageTrustPolicyTests.cs') `

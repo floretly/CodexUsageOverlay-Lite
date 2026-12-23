@@ -47,7 +47,10 @@ internal static class ResetRadarTests
         Run("valid window plan overrides account fallback", UsageTrustPolicyTests.ValidWindowPlanOverridesAccountFallback);
         Run("invalid window plan does not leak", UsageTrustPolicyTests.InvalidWindowPlanDoesNotLeakIntoSnapshot);
         Run("quota window requires duration", UsageTrustPolicyTests.WindowWithoutDurationIsRejected);
-        Run("weekly partial response preserves cached fields", UsageTrustPolicyTests.PartialWeeklyWindowPreservesCachedFields);
+        Run("partial Pro refresh preserves compatible fields", UsageTrustPolicyTests.PartialWeeklyWindowPreservesCachedFields);
+        Run("Plus and Pro switch without stale short quota", UsageTrustPolicyTests.PlusAndProSwitchWithoutStaleShortQuota);
+        Run("legacy Pro cache is cleaned on startup", UsageTrustPolicyTests.LegacyProCacheIsCleanedOnStartup);
+        Run("header text changes with plan alone", UsageTrustPolicyTests.DisplayTextTracksPlanEvenWithIdenticalValues);
         Run("explicit zero reset credits override cache", UsageTrustPolicyTests.ExplicitZeroCreditsOverridesCachedCount);
         Run("valid Pro snapshot repairs cached Free", UsageTrustPolicyTests.ValidProSnapshotRepairsCachedFree);
         Run("rejected usage snapshot leaves cache untouched", UsageTrustPolicyTests.RejectedSnapshotLeavesCacheUntouched);

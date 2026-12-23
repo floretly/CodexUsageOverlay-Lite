@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace CodexUsageOverlay
 {
@@ -126,10 +127,97 @@ namespace CodexUsageOverlay
             Assert(cached.Plan == "Pro", "trusted plan was lost");
             Assert(cached.WeeklyRemaining == 58, "weekly remaining was not updated");
             Assert(cached.WeeklyResetText == "旧周重置", "missing weekly reset cleared cache");
-            Assert(cached.ShortRemaining == 71 && cached.ShortResetText == "旧短重置",
-                "weekly-only response cleared short quota cache");
+            AssertShortQuotaCleared(cached);
             Assert(cached.RateLimitStatus == "正常", "missing status cleared cache");
             Assert(cached.AvailableResetCredits == 2, "missing reset credits cleared cache");
+        }
+
+        public static void PlusAndProSwitchWithoutStaleShortQuota()
+        {
+            UsageData cached = CachedProUsage();
+            cached.Plan = "Plus";
+            UsageData weekly = new UsageData();
+            Assert(CodexAppServerClient.TryParseTrustedSnapshot(
+                Account("chatgpt", "plus", null),
+                RateLimits("plus", Window(10080, 2d, null), null, false, null, false, 0L), weekly),
+                "partial Plus snapshot rejected");
+            UsageDataMerger.MergeInto(cached, weekly);
+            Assert(cached.ShowShortQuota && cached.ShortRemaining == 71 &&
+                cached.ShortResetText == "旧短重置", "partial Plus refresh lost the current short window");
+
+            UsageData pro = new UsageData();
+            Assert(CodexAppServerClient.TryParseTrustedSnapshot(
+                Account("chatgpt", "prolite", null),
+                RateLimits("prolite", Window(10080, 2d, 1786406400L), null, true, null, false, 0L), pro),
+                "weekly-only Pro Lite snapshot rejected");
+            Assert(UsageDataMerger.MergeInto(cached, pro), "plan switch did not update the cache");
+            AssertShortQuotaCleared(cached);
+            Assert(cached.WeeklyRemaining == 98 && cached.WeeklyResetText != "旧周重置",
+                "weekly primary was not displayed");
+
+            UsageData both = new UsageData();
+            Assert(CodexAppServerClient.TryParseTrustedSnapshot(
+                Account("chatgpt", "pro", null),
+                RateLimits(null, Window(300, 20d, 1786406400L), Window(10080, 2d, null),
+                    false, null, false, 0L), both), "Pro account fallback failed");
+            UsageDataMerger.MergeInto(cached, both);
+            AssertShortQuotaCleared(cached);
+            Assert(!UsageDataMerger.MergeInto(cached, both), "ignored short data caused repeated cache writes");
+
+            UsageDataMerger.MergeInto(cached, weekly);
+            Assert(cached.ShowShortQuota && cached.ShortRemaining == null &&
+                cached.ShortResetText == "待刷新", "switch back to Plus revived old short quota");
+            both.Plan = "Plus";
+            UsageDataMerger.MergeInto(cached, both);
+            Assert(cached.ShortRemaining == 80 && cached.ShortWindowMinutes == 300 &&
+                cached.ShortResetText == both.ShortResetText, "new Plus short window was not restored");
+        }
+
+        public static void LegacyProCacheIsCleanedOnStartup()
+        {
+            string path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllLines(path, new[] { "Plan=ProLite", "ShortRemaining=16", "ShortWindowMinutes=300",
+                    "ShortReset=14:15", "WeeklyRemaining=98", "WeeklyReset=12月30日 14:04" });
+                UsageData loaded = CacheStore.Load(path);
+                AssertShortQuotaCleared(loaded);
+                string persisted = File.ReadAllText(path);
+                Assert(!persisted.Contains("ShortRemaining=16") && !persisted.Contains("ShortWindowMinutes=300")
+                    && !persisted.Contains("ShortReset=14:15"), "old short quota still on disk");
+                Assert(loaded.WeeklyRemaining == 98 && loaded.WeeklyResetText == "12月30日 14:04",
+                    "legacy cache cleanup lost the weekly window");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        public static void DisplayTextTracksPlanEvenWithIdenticalValues()
+        {
+            UsageData usage = CachedProUsage();
+            foreach (int width in new[] { 300, 400, 500 })
+            {
+                usage.Plan = "Plus";
+                string plus = OverlayForm.BuildDisplayText(usage, width);
+                Assert(plus.Contains("5小时 71%") && plus.Contains("本周 44%"), "missing Plus quota");
+                foreach (string plan in new[] { "Pro", "PROLITE" })
+                {
+                    usage.Plan = plan;
+                    string pro = OverlayForm.BuildDisplayText(usage, width);
+                    Assert(pro.StartsWith("本周 44%") && !pro.Contains("5小时") &&
+                        !pro.Contains("71%") && !pro.Contains("旧短重置") && pro.Contains("重置券 2"),
+                        "wrong weekly-only header: " + pro);
+                }
+            }
+        }
+
+        private static void AssertShortQuotaCleared(UsageData usage)
+        {
+            Assert(!usage.ShowShortQuota && !usage.ShortRemaining.HasValue &&
+                !usage.ShortWindowMinutes.HasValue && usage.ShortResetText == "待刷新",
+                "Pro retained a short window");
         }
 
         public static void ExplicitZeroCreditsOverridesCachedCount()
@@ -198,6 +286,7 @@ namespace CodexUsageOverlay
             {
                 Plan = "Pro",
                 ShortRemaining = 71,
+                ShortWindowMinutes = 300,
                 ShortResetText = "旧短重置",
                 WeeklyRemaining = 44,
                 WeeklyResetText = "旧周重置",
