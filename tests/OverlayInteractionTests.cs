@@ -30,6 +30,17 @@ namespace QuotaBar
                 "header content did not apply the requested optical right offset");
         }
 
+        public static void HeaderActionsStayInsideWindow()
+        {
+            Assert(OverlayInteraction.GetHeaderLeft(720, 548, 26) == 112, "normal header shifted");
+            Assert(OverlayInteraction.GetHeaderLeft(540, 532, 26) == 4, "compact controls clipped");
+            Rectangle radar = new Rectangle(388, 3, 64, 24);
+            Assert(OverlayInteraction.ScaleHeaderHitArea(radar, 4, 1f) == radar, "unscaled area changed");
+            Rectangle compact = OverlayInteraction.ScaleHeaderHitArea(radar, 4, 0.75f);
+            Assert(compact == new Rectangle(292, 3, 48, 24), "compact radar target misaligned");
+            Assert(!compact.Contains(350, 15), "radar overlaps refresh target");
+        }
+
         public static void RightClickMainUsageRequestsExit()
         {
             Rectangle bounds = OverlayInteraction.GetMainUsageBounds(500, 28);

@@ -24,6 +24,21 @@ namespace QuotaBar
             return (canvasWidth - contentWidth) / 2 + horizontalOffset;
         }
 
+        internal static int GetHeaderLeft(int canvasWidth, int contentWidth, int horizontalOffset)
+        {
+            // Keep the right-hand controls and the update badge inside compact windows.
+            return System.Math.Min(GetCenteredContentLeft(canvasWidth, contentWidth, horizontalOffset),
+                canvasWidth - contentWidth - 4);
+        }
+
+        internal static Rectangle ScaleHeaderHitArea(Rectangle area, int left, float scale)
+        {
+            // Keep the vertical target generous when compacting the label row.
+            return Rectangle.FromLTRB(
+                left + (int)System.Math.Round((area.Left - left) * scale), area.Top,
+                left + (int)System.Math.Round((area.Right - left) * scale), area.Bottom);
+        }
+
         internal static Rectangle GetMainUsageBounds(
             int resetRadarLeft,
             int headerHeight,

@@ -79,6 +79,46 @@ namespace QuotaBar
                 "maximum font size did not increase horizontal spacing");
         }
 
+        public static void HeaderInkStaysCentered()
+        {
+            HeaderTextAlignment row = new HeaderTextAlignment(30);
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+            using (Bitmap bitmap = UiRendering.CreateLayeredBitmap(
+                (int)(128 * scale), (int)Math.Ceiling(30 * scale)))
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+            using (StringFormat format = UiRendering.CreateTextFormat())
+            {
+                graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                graphics.ScaleTransform(scale, scale);
+                format.LineAlignment = StringAlignment.Center;
+                format.FormatFlags |= StringFormatFlags.NoWrap;
+                for (float size = OverlaySettings.MinFontSize; size <= OverlaySettings.MaxFontSize; size += 0.5f)
+                using (Font regular = UiRendering.CreateTextFont("Microsoft YaHei UI", size, FontStyle.Regular))
+                using (Font bold = UiRendering.CreateTextFont("Microsoft YaHei UI", size, FontStyle.Bold))
+                {
+                    float min = bitmap.Height, max = 0;
+                    const string date = "09/21";
+                    foreach (string text in new[] { "周", "65%", date + " 08:57", "重置券", "3", "Token", "27.1亿", "雷达在线" })
+                    {
+                        graphics.Clear(Color.Transparent);
+                        Font font = text == "65%" || text == "3" || text == "27.1亿" ? bold : regular;
+                        row.Draw(graphics, text, font, Brushes.White, format, 0, 128);
+                        // Measure the time digits, excluding the descending slash in the date.
+                        int start = text.Contains("/")
+                            ? (int)Math.Ceiling(graphics.MeasureString(date, regular, 128, format).Width * scale)
+                            : 0;
+                        RectangleF ink = GetVisibleBounds(bitmap, 48, start);
+                        float center = ink.Top + ink.Height / 2;
+                        string context = text + " at " + size + " pt / " + scale + "x";
+                        Assert(!ink.IsEmpty && Math.Abs(center - 15 * scale) <= 1f, "off-center " + context);
+                        min = Math.Min(min, center);
+                        max = Math.Max(max, center);
+                        Assert(max - min <= 1f, "uneven row at " + context);
+                    }
+                }
+            }
+        }
+
         private static RectangleF RenderVisibleBounds(float scale)
         {
             using (Bitmap bitmap = UiRendering.CreateLayeredBitmap(
@@ -100,7 +140,7 @@ namespace QuotaBar
             }
         }
 
-        private static RectangleF GetVisibleBounds(Bitmap bitmap)
+        private static RectangleF GetVisibleBounds(Bitmap bitmap, int minimumAlpha = 1, int startX = 0)
         {
             int left = bitmap.Width;
             int top = bitmap.Height;
@@ -108,9 +148,9 @@ namespace QuotaBar
             int bottom = -1;
             for (int y = 0; y < bitmap.Height; y++)
             {
-                for (int x = 0; x < bitmap.Width; x++)
+                for (int x = startX; x < bitmap.Width; x++)
                 {
-                    if (bitmap.GetPixel(x, y).A != 0)
+                    if (bitmap.GetPixel(x, y).A >= minimumAlpha)
                     {
                         left = Math.Min(left, x);
                         top = Math.Min(top, y);

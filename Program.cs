@@ -310,6 +310,8 @@ namespace QuotaBar
         private bool gearHovered;
         private bool gearPressed;
         private bool radarHovered;
+        private bool headerRefreshHovered;
+        private readonly ToolTip refreshTip = new ToolTip { ShowAlways = true };
         private OverlaySettings draftSettings;
         private readonly string[] fontOptions;
         private readonly NotifyIcon resetNotifyIcon;
@@ -336,10 +338,12 @@ namespace QuotaBar
         private bool rightDownStartedInMainUsage;
         private Rectangle renderedMainUsageBounds = Rectangle.Empty;
         private Rectangle renderedResetRadarBounds = Rectangle.Empty;
+        private Rectangle HeaderRefreshBounds { get; set; }
         private Rectangle renderedGearBounds = Rectangle.Empty;
         private int measuredHeaderContentWidth;
 
         private const int HeaderHeight = 30;
+        private readonly HeaderTextAlignment headerText = new HeaderTextAlignment(HeaderHeight);
         private const int ExpandedHeight = 238;
         private const int BaseOverlayWidth = 720;
         private const int HeaderHorizontalMargin = 12;
@@ -385,6 +389,7 @@ namespace QuotaBar
             if (disposing)
             {
                 timer.Dispose();
+                refreshTip.Dispose();
                 resetRadarService.Dispose();
                 releaseUpdateService.Dispose();
                 resetRadarBanner.Dispose();
@@ -547,7 +552,7 @@ namespace QuotaBar
                 radarClockRevision,
                 lastRadarClockRevision,
                 StringComparison.Ordinal);
-            if (becameVisible || boundsChanged || dpiChanged || radarChanged ||
+            if (becameVisible || boundsChanged || dpiChanged || radarChanged || usageRefreshRequested ||
                 radarClockChanged || !String.Equals(displayText, lastRenderedText, StringComparison.Ordinal))
             {
                 RenderLayered();
@@ -748,7 +753,7 @@ namespace QuotaBar
                 visualSettings.FontName, baseSize, FontStyle.Regular))
             using (Font strongFont = UiRendering.CreateTextFont(
                 visualSettings.FontName, baseSize, FontStyle.Bold))
-            using (Font gearIconFont = CreateHeaderIconFont(Math.Max(9f, baseSize + 1f)))
+            using (Font iconFont = CreateHeaderIconFont(Math.Max(9f, baseSize + 1f)))
             using (Brush textBrush = CreateDisplayTextBrush(
                 new RectangleF(0, 0, canvasWidth, HeaderHeight),
                 textColor,
@@ -768,6 +773,8 @@ namespace QuotaBar
                 int radarDotSize = ScaleHeaderSpacing(5);
                 int radarDotGap = ScaleHeaderSpacing(7);
                 int gearSize = ScaleHeaderSpacing(18);
+                int refreshSize = Math.Max(22, Math.Min(HeaderHeight - 2, ScaleHeaderSpacing(24)));
+                int iconGap = ScaleHeaderSpacing(3);
 
                 int shortLabelWidth = MeasureHeaderText(graphics, shortLabel, normalFont);
                 int shortRemainingWidth = MeasureHeaderText(graphics, shortRemaining, strongFont);
@@ -788,50 +795,67 @@ namespace QuotaBar
                 int creditsWidth = creditsLabelWidth + textGap + creditsValueWidth;
                 int tokenWidth = tokenLabelWidth + textGap + tokenValueWidth;
                 int radarWidth = radarDotSize + radarDotGap + radarTextWidth;
-                int dividerBlock = dividerPadding * 2 + 1;
-                int contentWidth = (showShort ? shortWidth + dividerBlock : 0) +
-                    weeklyWidth + dividerBlock + creditsWidth +
-                    dividerBlock + tokenWidth + dividerBlock + radarWidth + dividerBlock + gearSize;
-                measuredHeaderContentWidth = contentWidth;
-                int x = OverlayInteraction.GetCenteredContentLeft(
-                    canvasWidth, contentWidth, ScaleHeaderSpacing(HeaderRightOffset));
+                int actionWidth = refreshSize + iconGap + gearSize;
+                int dividerCount = showShort ? 5 : 4;
+                int labelWidth = (showShort ? shortWidth : 0) + weeklyWidth + creditsWidth +
+                    tokenWidth + radarWidth + dividerCount;
+                measuredHeaderContentWidth = labelWidth + 2 * dividerCount * dividerPadding + actionWidth;
+
+                // Compact the gaps first. Only scale the labels when the window is narrower
+                // still, leaving both controls at their regular, clickable size.
+                int available = Math.Max(1, canvasWidth - 8 - actionWidth);
+                dividerPadding = Math.Max(4, Math.Min(dividerPadding, (available - labelWidth) / (2 * dividerCount)));
+                int textWidth = labelWidth + 2 * dividerCount * dividerPadding;
+                float textScale = Math.Min(1f, (float)available / textWidth);
+                int x = OverlayInteraction.GetHeaderLeft(
+                    canvasWidth, Math.Min(textWidth, available) + actionWidth, ScaleHeaderSpacing(HeaderRightOffset));
                 int mainStart = x;
+                GraphicsState original = graphics.Save();
+                LinearGradientBrush gradient = textBrush as LinearGradientBrush;
+                if (textScale < 1f)
+                {
+                    graphics.TranslateTransform(x * (1f - textScale), HeaderHeight * (1f - textScale) / 2);
+                    graphics.ScaleTransform(textScale, textScale);
+                    graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                    if (gradient != null)
+                        gradient.ScaleTransform(1f / textScale, 1f);
+                }
 
                 if (showShort)
                 {
-                    x = DrawHeaderText(graphics, shortLabel, normalFont, textBrush, near, x, shortLabelWidth);
+                    x = headerText.Draw(graphics, shortLabel, normalFont, textBrush, near, x, shortLabelWidth);
                     x += textGap;
-                    x = DrawHeaderText(graphics, shortRemaining, strongFont, textBrush, near,
+                    x = headerText.Draw(graphics, shortRemaining, strongFont, textBrush, near,
                         x, shortRemainingWidth);
                     if (shortResetWidth > 0)
                     {
                         x += textGap;
-                        x = DrawHeaderText(graphics, shortReset, normalFont, textBrush, near, x, shortResetWidth);
+                        x = headerText.Draw(graphics, shortReset, normalFont, textBrush, near, x, shortResetWidth);
                     }
                     x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
                 }
 
-                x = DrawHeaderText(graphics, "周", normalFont, textBrush, near, x, weeklyLabelWidth);
+                x = headerText.Draw(graphics, "周", normalFont, textBrush, near, x, weeklyLabelWidth);
                 x += textGap;
-                x = DrawHeaderText(graphics, weeklyRemaining, strongFont, textBrush, near,
+                x = headerText.Draw(graphics, weeklyRemaining, strongFont, textBrush, near,
                     x, weeklyRemainingWidth);
                 if (weeklyResetWidth > 0)
                 {
                     x += textGap;
-                    x = DrawHeaderText(graphics, weeklyReset, normalFont, textBrush, near, x, weeklyResetWidth);
+                    x = headerText.Draw(graphics, weeklyReset, normalFont, textBrush, near, x, weeklyResetWidth);
                 }
 
                 x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
-                x = DrawHeaderText(graphics, "重置券", normalFont, textBrush, near, x, creditsLabelWidth);
+                x = headerText.Draw(graphics, "重置券", normalFont, textBrush, near, x, creditsLabelWidth);
                 x += textGap;
-                x = DrawHeaderText(graphics, creditsValue, strongFont, textBrush, near, x, creditsValueWidth);
+                x = headerText.Draw(graphics, creditsValue, strongFont, textBrush, near, x, creditsValueWidth);
 
                 x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
-                x = DrawHeaderText(graphics, "Token", normalFont, textBrush, near, x, tokenLabelWidth);
+                x = headerText.Draw(graphics, "Token", normalFont, textBrush, near, x, tokenLabelWidth);
                 x += textGap;
-                x = DrawHeaderText(graphics, tokenValue, strongFont, textBrush, near, x, tokenValueWidth);
-                renderedMainUsageBounds = new Rectangle(
-                    mainStart, 1, Math.Max(1, x - mainStart), HeaderHeight - 3);
+                x = headerText.Draw(graphics, tokenValue, strongFont, textBrush, near, x, tokenValueWidth);
+                renderedMainUsageBounds = OverlayInteraction.ScaleHeaderHitArea(
+                    new Rectangle(mainStart, 1, x - mainStart, HeaderHeight - 3), mainStart, textScale);
 
                 x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
                 int radarStart = x;
@@ -846,12 +870,19 @@ namespace QuotaBar
                         graphics.FillPath(hover, hoverPath);
                 }
                 graphics.FillEllipse(textBrush, x,
-                    (HeaderHeight - radarDotSize) / 2, radarDotSize, radarDotSize);
+                    (HeaderHeight - radarDotSize) / 2f, radarDotSize, radarDotSize);
                 x += radarDotSize + radarDotGap;
-                x = DrawHeaderText(graphics, radarLabel, normalFont, textBrush, near, x, radarTextWidth);
-                renderedResetRadarBounds = radarBounds;
+                x = headerText.Draw(graphics, radarLabel, normalFont, textBrush, near, x, radarTextWidth);
+                renderedResetRadarBounds = OverlayInteraction.ScaleHeaderHitArea(radarBounds, mainStart, textScale);
 
-                x = DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
+                DrawHeaderDivider(graphics, x, dividerPadding, dividerColor);
+                graphics.Restore(original);
+                if (gradient != null && textScale < 1f)
+                    gradient.ResetTransform();
+                x = mainStart + Math.Min(textWidth, available);
+                HeaderRefreshBounds = new Rectangle(x, (HeaderHeight - refreshSize) / 2, refreshSize, refreshSize);
+                DrawHeaderRefresh(graphics, iconFont, textBrush, textColor, center);
+                x += refreshSize + iconGap;
                 Rectangle gearBounds = new Rectangle(x, (HeaderHeight - gearSize) / 2, gearSize, gearSize);
                 if (gearHovered || gearPressed || settingsExpanded)
                 {
@@ -860,7 +891,7 @@ namespace QuotaBar
                         alpha, textColor.R, textColor.G, textColor.B)))
                         graphics.FillEllipse(gearHighlight, gearBounds);
                 }
-                graphics.DrawString("\uE713", gearIconFont, textBrush, gearBounds, center);
+                headerText.Draw(graphics, "\uE713", iconFont, textBrush, center, gearBounds.Left, gearBounds.Width);
                 if (availableVersion.Length > 0)
                 {
                     // Keep a visible update indicator even when Windows suppresses the balloon.
@@ -869,6 +900,38 @@ namespace QuotaBar
                 }
                 renderedGearBounds = gearBounds;
             }
+        }
+
+        private void DrawHeaderRefresh(Graphics graphics, Font iconFont, Brush textBrush,
+            Color textColor, StringFormat center)
+        {
+            Rectangle bounds = HeaderRefreshBounds;
+            // Alpha-zero pixels in a layered window pass clicks straight through to Codex.
+            using (Brush hitArea = new SolidBrush(Color.FromArgb(1, textColor)))
+                graphics.FillRectangle(hitArea, bounds);
+            if (headerRefreshHovered || usageRefreshRequested)
+            {
+                using (Brush hover = new SolidBrush(Color.FromArgb(usageRefreshRequested ? 42 : 28, textColor)))
+                    graphics.FillEllipse(hover, Rectangle.Inflate(bounds, -1, -1));
+            }
+            if (usageRefreshRequested)
+            {
+                int inset = (bounds.Width - ScaleHeaderSpacing(12)) / 2;
+                using (Pen spinner = new Pen(textBrush, 1.6f))
+                {
+                    spinner.StartCap = spinner.EndCap = LineCap.Round;
+                    graphics.DrawArc(spinner, Rectangle.Inflate(bounds, -inset, -inset),
+                        (Environment.TickCount & 0x7fffffff) % 1500 * 0.24f, 265f);
+                }
+            }
+            else if (usageRefreshFeedback.Length != 0)
+            {
+                bool success = usageRefreshFeedback == "已刷新";
+                using (Brush status = new SolidBrush(success ? Color.FromArgb(24, 166, 104) : Color.FromArgb(226, 66, 74)))
+                    headerText.Draw(graphics, success ? "\uE73E" : "\uE783", iconFont, status, center, bounds.Left, bounds.Width);
+            }
+            else
+                headerText.Draw(graphics, "\uE72C", iconFont, textBrush, center, bounds.Left, bounds.Width);
         }
 
         private static Font CreateHeaderIconFont(float size)
@@ -889,15 +952,6 @@ namespace QuotaBar
                 format.FormatFlags |= StringFormatFlags.NoWrap;
                 return (int)Math.Ceiling(graphics.MeasureString(text, font, 10000, format).Width);
             }
-        }
-
-        private static int DrawHeaderText(Graphics graphics, string text, Font font, Brush brush,
-            StringFormat format, int x, int width, int verticalOffset = 0)
-        {
-            if (width > 0)
-                graphics.DrawString(text, font, brush,
-                    new Rectangle(x, verticalOffset, width, HeaderHeight), format);
-            return x + width;
         }
 
         private static int DrawHeaderDivider(Graphics graphics, int x, int padding, Color color)
@@ -1413,6 +1467,7 @@ namespace QuotaBar
                 int screenY = unchecked((short)((packed >> 16) & 0xffff));
                 Point client = ToLogicalPoint(PointToClient(new Point(screenX, screenY)));
                 bool interactive = MainUsageBounds.Contains(client) || GearBounds.Contains(client) ||
+                    HeaderRefreshBounds.Contains(client) ||
                     ResetRadarBounds.Contains(client) ||
                     (settingsExpanded && client.Y >= HeaderHeight &&
                         new Rectangle(0, 0, CanvasWidth, CanvasHeight).Contains(client));
@@ -1437,6 +1492,12 @@ namespace QuotaBar
                 OverlayMouseAction.ExitApplication)
             {
                 Application.Exit();
+                return;
+            }
+            if (e.Button == MouseButtons.Left && HeaderRefreshBounds.Contains(logicalLocation))
+            {
+                refreshTip.Hide(this);
+                RequestUsageRefresh();
                 return;
             }
             if (e.Button == MouseButtons.Left && ResetRadarBounds.Contains(logicalLocation))
@@ -1507,14 +1568,25 @@ namespace QuotaBar
             base.OnMouseMove(e);
             Point logicalLocation = ToLogicalPoint(e.Location);
             bool hovered = GearBounds.Contains(logicalLocation);
+            bool refreshHovered = HeaderRefreshBounds.Contains(logicalLocation);
             bool resetHovered = ResetRadarBounds.Contains(logicalLocation) ||
                 (settingsExpanded && (ResetSourceBounds.Contains(logicalLocation) ||
                     ResetRadarRefreshBounds.Contains(logicalLocation) ||
                     ResetNotificationBounds.Contains(logicalLocation)));
-            if (hovered != gearHovered || resetHovered != radarHovered)
+            if (hovered != gearHovered || resetHovered != radarHovered || refreshHovered != headerRefreshHovered)
             {
                 gearHovered = hovered;
                 radarHovered = resetHovered;
+                if (headerRefreshHovered != refreshHovered)
+                {
+                    headerRefreshHovered = refreshHovered;
+                    Cursor = refreshHovered ? Cursors.Hand : Cursors.Default;
+                    if (refreshHovered && Visible)
+                        refreshTip.Show("刷新额度", this, ScalePixels(HeaderRefreshBounds.Left),
+                            ScalePixels(HeaderHeight + 2), 2200);
+                    else
+                        refreshTip.Hide(this);
+                }
                 RefreshInlinePanel();
             }
         }
@@ -1522,11 +1594,14 @@ namespace QuotaBar
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (gearHovered || gearPressed || radarHovered)
+            if (gearHovered || gearPressed || radarHovered || headerRefreshHovered)
             {
                 gearHovered = false;
                 gearPressed = false;
                 radarHovered = false;
+                headerRefreshHovered = false;
+                Cursor = Cursors.Default;
+                refreshTip.Hide(this);
                 RefreshInlinePanel();
             }
         }
@@ -1622,8 +1697,8 @@ namespace QuotaBar
                 changed = true;
             }
 
-            if (changed && settingsExpanded)
-                RefreshInlinePanel();
+            if (changed)
+                lastRenderedText = String.Empty;
         }
 
         private void ApplyNotificationVisibility()

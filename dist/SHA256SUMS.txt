@@ -1,1 +1,1 @@
-75298c5f722d7ea9af1ae243af0a5e69fca0fa5dfdf7902aafc7cb1b6c7453de  QuotaBar-Setup-1.0.21.exe
+b2d4ec0b4685e01c37fe80fa3851ed691ffa6117aeeea5c347b8baabe2c860ec  QuotaBar-Setup-1.0.22.exe
