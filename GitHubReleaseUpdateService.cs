@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Net;
+using System.Net.Cache;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace QuotaBar
 {
@@ -27,21 +32,31 @@ namespace QuotaBar
         public const string CurrentVersion = ProductInfo.Version;
         public const string LatestReleaseUrl =
             ProductInfo.ReleasesUrl + "latest";
+        private const string LatestReleaseApiUrl =
+            "https://api.github.com/repos" + ProductInfo.RepositoryPath + "/releases/latest";
 
         private const string AllowedReleasePrefix =
             ProductInfo.RepositoryPath + "/releases/tag/";
-        private const int RequestTimeoutMilliseconds = 10000;
-        private static readonly TimeSpan MinimumCheckInterval = TimeSpan.FromHours(24d);
+        private const int RequestTimeoutMilliseconds = 8000;
+        private const int MaximumApiBytes = 256 * 1024;
+        private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(30);
+        private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(5);
         private static readonly Regex StableVersionPattern = new Regex(
-            @"^(?:v)?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$",
+            @"^(?:v)?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         private readonly object sync = new object();
         private GitHubReleaseUpdateSnapshot state = new GitHubReleaseUpdateSnapshot();
-        private DateTime lastCheckAttemptUtc = DateTime.MinValue;
+        private readonly Func<bool, string> fetch;
         private HttpWebRequest activeRequest;
-        private bool checkRunning;
         private bool disposed;
+
+        public GitHubReleaseUpdateService() : this(null) { }
+
+        internal GitHubReleaseUpdateService(Func<bool, string> fetch)
+        {
+            this.fetch = fetch ?? FetchLatestRelease;
+        }
 
         public GitHubReleaseUpdateSnapshot Snapshot()
         {
@@ -54,25 +69,23 @@ namespace QuotaBar
             RequestCheck(false);
         }
 
+        internal static bool ShouldCheck(DateTime now, DateTime? lastChecked, bool failed, bool force)
+        {
+            // A clock correction must not postpone checking until the old time catches up.
+            return force || !lastChecked.HasValue || now < lastChecked.Value ||
+                now - lastChecked.Value >= (failed ? RetryInterval : CheckInterval);
+        }
+
         public void RequestCheck(bool force)
         {
-            bool shouldStart = false;
             lock (sync)
             {
-                DateTime nowUtc = DateTime.UtcNow;
-                if (!disposed && !checkRunning && nowUtc >= lastCheckAttemptUtc &&
-                    (force || nowUtc - lastCheckAttemptUtc >= MinimumCheckInterval))
-                {
-                    checkRunning = true;
-                    lastCheckAttemptUtc = nowUtc;
-                    state.IsChecking = true;
-                    state.LastError = String.Empty;
-                    shouldStart = true;
-                }
+                if (disposed || state.IsChecking || !ShouldCheck(DateTime.UtcNow,
+                    state.LastCheckedUtc, !String.IsNullOrEmpty(state.LastError), force))
+                    return;
+                state.IsChecking = true;
+                state.LastError = String.Empty;
             }
-
-            if (!shouldStart)
-                return;
 
             try
             {
@@ -83,11 +96,7 @@ namespace QuotaBar
             {
             }
 
-            lock (sync)
-            {
-                checkRunning = false;
-                state.IsChecking = false;
-            }
+            CompleteCheck(null, "无法启动更新检查，请重试。");
         }
 
         private void CheckLatestRelease()
@@ -95,44 +104,48 @@ namespace QuotaBar
             try
             {
                 GitHubReleaseUpdateSnapshot updated = EvaluateReleaseUrl(ResolveLatestReleaseUrl());
-                if (updated == null)
-                    return;
-                updated.LastCheckedUtc = DateTime.UtcNow;
-                lock (sync)
-                {
-                    if (!disposed)
-                        state = updated;
-                }
+                CompleteCheck(updated, updated == null ? "GitHub 没有返回可验证的正式版本。" : String.Empty);
             }
             catch
             {
-                // Update checks must never interrupt the overlay when GitHub is unavailable.
-                lock (sync)
-                {
-                    if (!disposed)
-                    {
-                        state.LastError = "无法检查 GitHub 更新";
-                        state.LastCheckedUtc = DateTime.UtcNow;
-                    }
-                }
+                CompleteCheck(null, "无法从 GitHub 获取最新版本，请检查网络后重试。");
             }
-            finally
+        }
+
+        private void CompleteCheck(GitHubReleaseUpdateSnapshot updated, string error)
+        {
+            lock (sync)
             {
-                lock (sync)
-                {
-                    activeRequest = null;
-                    checkRunning = false;
-                    state.IsChecking = false;
-                }
+                if (disposed) return;
+                // A temporary outage must not erase an already verified update.
+                if (updated != null) state = updated;
+                state.LastError = error;
+                state.LastCheckedUtc = DateTime.UtcNow;
+                state.IsChecking = false;
             }
         }
 
         private string ResolveLatestReleaseUrl()
         {
+            try
+            {
+                string url = fetch(false);
+                if (IsAllowedReleaseUrl(url)) return url;
+            }
+            catch (WebException) { }
+            catch (IOException) { }
+
+            // The website may be unavailable or return HTML instead of a redirect.
+            return ParseApiReleaseUrl(fetch(true));
+        }
+
+        private string FetchLatestRelease(bool useApi)
+        {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(LatestReleaseUrl);
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(useApi ? LatestReleaseApiUrl : LatestReleaseUrl);
             request.Method = "GET";
-            request.Accept = "text/html";
+            request.Accept = useApi ? "application/vnd.github+json" : "text/html";
+            request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
             request.UserAgent = ProductInfo.UserAgent;
             request.Timeout = RequestTimeoutMilliseconds;
             request.ReadWriteTimeout = RequestTimeoutMilliseconds;
@@ -152,22 +165,77 @@ namespace QuotaBar
                 activeRequest = request;
             }
 
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            try
             {
-                int statusCode = (int)response.StatusCode;
-                if (statusCode != 301 && statusCode != 302 && statusCode != 303 &&
-                    statusCode != 307 && statusCode != 308)
-                    throw new WebException("GitHub latest release returned HTTP " +
-                        statusCode.ToString(CultureInfo.InvariantCulture));
-
-                string location = response.Headers[HttpResponseHeader.Location];
-                Uri destination;
-                if (String.IsNullOrWhiteSpace(location) ||
-                    !Uri.TryCreate(new Uri(LatestReleaseUrl), location, out destination) ||
-                    !IsAllowedReleaseUrl(destination.AbsoluteUri))
-                    throw new WebException("GitHub latest release returned an invalid location.");
-                return destination.AbsoluteUri;
+                using (Timer deadline = new Timer(delegate { request.Abort(); }, null, RequestTimeoutMilliseconds, Timeout.Infinite))
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                {
+                    if (useApi) return ReadApiPayload(response);
+                    int code = (int)response.StatusCode;
+                    if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308)
+                        return null;
+                    Uri destination;
+                    string location = response.Headers[HttpResponseHeader.Location];
+                    return Uri.TryCreate(new Uri(LatestReleaseUrl), location, out destination)
+                        ? destination.AbsoluteUri : null;
+                }
             }
+            catch (WebException ex)
+            {
+                if (ex.Response != null) ex.Response.Close();
+                throw;
+            }
+            finally
+            {
+                lock (sync) activeRequest = null;
+            }
+        }
+
+        private static string ReadApiPayload(HttpWebResponse response)
+        {
+            if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > MaximumApiBytes)
+                return null;
+            using (Stream input = response.GetResponseStream())
+            using (MemoryStream payload = new MemoryStream())
+            {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (payload.Length + count > MaximumApiBytes) return null;
+                    payload.Write(buffer, 0, count);
+                }
+                return Encoding.UTF8.GetString(payload.GetBuffer(), 0, (int)payload.Length);
+            }
+        }
+
+        internal static string ParseApiReleaseUrl(string json)
+        {
+            if (String.IsNullOrWhiteSpace(json) || json.Length > MaximumApiBytes) return null;
+            IDictionary<string, object> release;
+            try
+            {
+                JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = MaximumApiBytes };
+                release = serializer.DeserializeObject(json) as IDictionary<string, object>;
+            }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            object draft, prerelease, published, tag, url;
+            DateTimeOffset publishedAt;
+            string releaseTag;
+            if (release == null ||
+                !release.TryGetValue("draft", out draft) || !Object.Equals(draft, false) ||
+                !release.TryGetValue("prerelease", out prerelease) || !Object.Equals(prerelease, false) ||
+                !release.TryGetValue("published_at", out published) ||
+                !DateTimeOffset.TryParse(published as string, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out publishedAt) ||
+                !release.TryGetValue("tag_name", out tag) ||
+                !release.TryGetValue("html_url", out url) ||
+                !TryGetReleaseTag(url as string, out releaseTag) ||
+                !String.Equals(releaseTag, tag as string, StringComparison.Ordinal) ||
+                !IsAllowedReleaseUrl(url as string))
+                return null;
+            return (string)url;
         }
 
         internal static GitHubReleaseUpdateSnapshot EvaluateReleaseUrl(string releaseUrl)

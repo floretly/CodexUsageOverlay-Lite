@@ -49,6 +49,7 @@ if ($LASTEXITCODE -ne 0) {
     "/win32manifest:$manifestPath" `
     /reference:System.dll `
     /reference:System.Drawing.dll `
+    /reference:System.Web.Extensions.dll `
     /reference:System.Windows.Forms.dll `
     (Join-Path $projectRoot 'AssemblyInfo.cs') `
     (Join-Path $projectRoot 'ProductInfo.cs') `

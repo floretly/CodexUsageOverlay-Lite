@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -36,6 +37,8 @@ namespace QuotaBar
         public DateTimeOffset? LastSuccessfulCheckAt;
         public double? Confidence;
         public DateTimeOffset FetchedAt;
+        public DateTimeOffset? NextCheckAt;
+        public bool IsRefreshing;
         public bool NetworkAvailable;
         public bool IsFromCache;
         public string LastError = String.Empty;
@@ -54,6 +57,7 @@ namespace QuotaBar
                     Status.ToString(), StatusLabel, Detail, ScopeLabel, EventKind,
                     EvidencePostId, SourceUrl, NetworkAvailable ? "1" : "0",
                     IsFromCache ? "1" : "0", LastError,
+                    IsRefreshing ? "checking" : "idle",
                     Confidence.HasValue ? Confidence.Value.ToString("0.####", CultureInfo.InvariantCulture) : String.Empty,
                     FetchedAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
                 });
@@ -85,7 +89,8 @@ namespace QuotaBar
 
         public static string ConfidenceSuffix(ResetRadarData data)
         {
-            if (data == null || !data.Confidence.HasValue)
+            if (data == null || !data.Confidence.HasValue || data.Status == ResetRadarStatus.Offline ||
+                data.Status == ResetRadarStatus.NoSignal || data.IsFromCache)
                 return String.Empty;
             int percent = (int)Math.Round(data.Confidence.Value * 100d, MidpointRounding.AwayFromZero);
             return " · 置信度 " + percent.ToString(CultureInfo.InvariantCulture) + "%";
@@ -133,6 +138,20 @@ namespace QuotaBar
                 return localStart.ToString("M/d", CultureInfo.InvariantCulture) + "重置";
             }
             return data.StatusLabel;
+        }
+
+        internal static string PanelDetail(ResetRadarData data, DateTimeOffset now)
+        {
+            if (data.IsRefreshing || data.Status == ResetRadarStatus.Loading)
+                return "正在连接公告源…";
+            if (data.Status == ResetRadarStatus.Offline)
+                return data.Detail + (data.NextCheckAt.HasValue
+                    ? " · " + data.NextCheckAt.Value.ToLocalTime().ToString("HH:mm:ss") + " 自动重试"
+                    : String.Empty);
+            if (data.Status == ResetRadarStatus.NoSignal)
+                return "上次检测 " + data.FetchedAt.ToLocalTime().ToString("HH:mm:ss") +
+                    " · 今天暂无全局重置公告";
+            return BuildPrimaryLine(data, now);
         }
 
         public static string BuildPrimaryLine(ResetRadarData data, DateTimeOffset now)
@@ -203,27 +222,54 @@ namespace QuotaBar
 
     internal sealed class ResetRadarService : IDisposable
     {
-        public const string FeedUrl = "https://www.codexrunway.com/api/status.json";
-        public const string SiteUrl = "https://www.codexrunway.com/zh.html";
+        public const string FeedUrl = "https://didcodexreset.com/api/status.json";
+        public const string SiteUrl = "https://didcodexreset.com/zh.html";
 
         private const int RefreshMinutes = 10;
-        private const int OfflineRetrySeconds = 30;
-        private const int MaxPayloadCharacters = 262144;
+        private const int RequestTimeoutMs = 10000;
+        internal const int MaxPayloadCharacters = 1048576;
         private readonly object sync = new object();
         private readonly string cachePath;
         private readonly string statePath;
         private ResetRadarData data;
-        private DateTime lastRefreshAttemptUtc = DateTime.MinValue;
-        private bool refreshRunning;
+        private readonly Func<bool, string> download;
+        private readonly int retryMilliseconds;
+        private Timer timer;
+        private HttpWebRequest activeRequest;
         private bool disposed;
         private readonly List<string> notifiedPostIds;
 
         public ResetRadarService()
+            : this(AppDataPaths.GetFile("reset-radar-cache.json"), AppDataPaths.GetFile("reset-radar-state.ini"),
+                null, 30000)
         {
-            cachePath = AppDataPaths.GetFile("reset-radar-cache.json");
-            statePath = AppDataPaths.GetFile("reset-radar-state.ini");
+        }
+
+        internal ResetRadarService(string cachePath, string statePath, Func<bool, string> download, int retryMilliseconds)
+        {
+            this.cachePath = cachePath;
+            this.statePath = statePath;
+            this.download = download ?? DownloadPayload;
+            this.retryMilliseconds = retryMilliseconds;
             data = LoadCachedData(cachePath);
             notifiedPostIds = LoadNotifiedPostIds(statePath);
+        }
+
+        // Only the resident overlay starts the timer. Diagnostics run a single check.
+        public void Start()
+        {
+            lock (sync)
+            {
+                if (disposed || timer != null) return;
+                timer = new Timer(delegate { RequestRefresh(false); }, null, 0, Timeout.Infinite);
+                NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            }
+        }
+
+        private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs args)
+        {
+            if (args.IsAvailable && !Snapshot().NetworkAvailable)
+                RequestRefresh(true);
         }
 
         public ResetRadarData Snapshot()
@@ -232,65 +278,87 @@ namespace QuotaBar
                 return data.Clone();
         }
 
-        public bool RequestRefresh(bool force)
+        private bool BeginRefresh(bool force)
         {
-            bool shouldStart = false;
             lock (sync)
             {
-                if (!disposed && !refreshRunning &&
-                    (force || DateTime.UtcNow - lastRefreshAttemptUtc >= GetRefreshInterval()))
+                if (disposed || data.IsRefreshing)
+                    return false;
+                if (!force && data.NextCheckAt.HasValue && data.NextCheckAt.Value > DateTimeOffset.Now)
                 {
-                    refreshRunning = true;
-                    lastRefreshAttemptUtc = DateTime.UtcNow;
-                    shouldStart = true;
+                    // An early or superseded one-shot callback must not lose the next check.
+                    if (timer != null)
+                        timer.Change(Math.Max(1, (int)(data.NextCheckAt.Value - DateTimeOffset.Now).TotalMilliseconds), Timeout.Infinite);
+                    return false;
                 }
+                data.IsRefreshing = true;
+                data.NextCheckAt = null;
+                return true;
             }
-            if (!shouldStart)
-                return false;
-
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                try { RefreshNow(); }
-                finally
-                {
-                    lock (sync)
-                        refreshRunning = false;
-                }
-            });
-            return true;
         }
 
-        private TimeSpan GetRefreshInterval()
+        public bool RequestRefresh(bool force)
         {
-            lock (sync)
-            {
-                return data != null && data.NetworkAvailable && !data.IsFromCache
-                    ? TimeSpan.FromMinutes(RefreshMinutes)
-                    : TimeSpan.FromSeconds(OfflineRetrySeconds);
-            }
+            if (!BeginRefresh(force)) return false;
+            if (ThreadPool.QueueUserWorkItem(delegate { RunRefresh(); })) return true;
+            CompleteRefresh(ResetRadarParser.WithNetworkFailure(Snapshot(), "无法启动后台检测", DateTimeOffset.Now));
+            return false;
         }
 
         public bool RefreshNow()
         {
+            return BeginRefresh(true) && RunRefresh();
+        }
+
+        private bool RunRefresh()
+        {
+            ResetRadarData incoming;
             try
             {
-                string payload = DownloadPayload();
-                ResetRadarData incoming;
-                string error;
-                if (!ResetRadarParser.TryParse(payload, DateTimeOffset.Now, out incoming, out error))
-                    throw new InvalidDataException(error);
-
-                incoming.IsFromCache = false;
-                SaveTextAtomically(cachePath, payload);
-                lock (sync)
-                    data = incoming;
-                return true;
+                try { incoming = Fetch(false); }
+                catch (Exception ex)
+                {
+                    if (!(ex is WebException || ex is IOException || ex is InvalidDataException))
+                        throw;
+                    // A proxy may return HTML with HTTP 200. Verify each route before trusting it.
+                    incoming = Fetch(true);
+                }
             }
             catch (Exception ex)
             {
-                lock (sync)
-                    data = ResetRadarParser.WithNetworkFailure(data, ex.Message, DateTimeOffset.Now);
-                return false;
+                incoming = ResetRadarParser.WithNetworkFailure(Snapshot(), ex.Message, DateTimeOffset.Now);
+                if (ex is InvalidDataException)
+                {
+                    incoming.StatusLabel = "数据异常";
+                    incoming.Detail = "公告格式无法验证";
+                }
+            }
+            CompleteRefresh(incoming);
+            return incoming.NetworkAvailable;
+        }
+
+        private ResetRadarData Fetch(bool direct)
+        {
+            string payload = download(direct);
+            ResetRadarData incoming;
+            string error;
+            if (!ResetRadarParser.TryParse(payload, DateTimeOffset.Now, out incoming, out error))
+                throw new InvalidDataException(error);
+            if (incoming.NetworkAvailable)
+                SaveTextAtomically(cachePath, payload);
+            return incoming;
+        }
+
+        private void CompleteRefresh(ResetRadarData incoming)
+        {
+            lock (sync)
+            {
+                if (disposed) return;
+                data = incoming;
+                data.IsRefreshing = false;
+                int delay = data.NetworkAvailable ? RefreshMinutes * 60000 : retryMilliseconds;
+                data.NextCheckAt = DateTimeOffset.Now.AddMilliseconds(delay);
+                if (timer != null) timer.Change(delay, Timeout.Infinite);
             }
         }
 
@@ -346,6 +414,8 @@ namespace QuotaBar
                 {
                     cached.NetworkAvailable = false;
                     cached.IsFromCache = true;
+                    cached.Status = ResetRadarStatus.Loading;
+                    cached.StatusLabel = "等待检测";
                     return cached;
                 }
             }
@@ -355,64 +425,65 @@ namespace QuotaBar
             return initial;
         }
 
-        private static string DownloadPayload()
+        private string DownloadPayload(bool bypassSystemProxy)
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-            try
-            {
-                return DownloadPayload(false);
-            }
-            catch (WebException proxyError)
-            {
-                try
-                {
-                    return DownloadPayload(true);
-                }
-                catch (Exception directError)
-                {
-                    throw new WebException(
-                        "系统代理与直连均无法连接重置雷达: " + directError.Message,
-                        proxyError);
-                }
-            }
-        }
-
-        private static string DownloadPayload(bool bypassSystemProxy)
-        {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(FeedUrl);
-            if (bypassSystemProxy)
-                request.Proxy = null;
+            request.Proxy = bypassSystemProxy ? null : WebRequest.GetSystemWebProxy();
+            request.KeepAlive = false;
             request.Method = "GET";
             request.Accept = "application/json";
             request.UserAgent = ProductInfo.UserAgent;
-            request.Timeout = 15000;
-            request.ReadWriteTimeout = 15000;
+            request.Timeout = RequestTimeoutMs;
+            request.ReadWriteTimeout = RequestTimeoutMs;
             request.AllowAutoRedirect = false;
             request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             request.UseDefaultCredentials = false;
             request.Credentials = null;
             request.Headers[HttpRequestHeader.CacheControl] = "no-cache";
 
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            lock (sync)
             {
-                if (response.StatusCode != HttpStatusCode.OK)
-                    throw new WebException("重置雷达返回 HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture));
-                if (response.ContentLength > MaxPayloadCharacters)
-                    throw new InvalidDataException("重置雷达数据过大");
-                using (Stream stream = response.GetResponseStream())
-                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
+                if (disposed) throw new ObjectDisposedException("ResetRadarService");
+                activeRequest = request;
+            }
+            try
+            {
+                // ReadWriteTimeout only bounds individual reads, not a stalled response as a whole.
+                using (Timer deadline = new Timer(delegate { request.Abort(); }, null, RequestTimeoutMs, Timeout.Infinite))
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    return ReadResponse(response);
+            }
+            catch (WebException error)
+            {
+                if (error.Response != null) error.Response.Close();
+                throw;
+            }
+            finally
+            {
+                lock (sync) activeRequest = null;
+            }
+        }
+
+        private static string ReadResponse(HttpWebResponse response)
+        {
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new WebException("重置雷达返回 HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture));
+            if (response.ContentLength > MaxPayloadCharacters)
+                throw new InvalidDataException("重置雷达数据过大");
+            using (Stream stream = response.GetResponseStream())
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
+            {
+                StringBuilder builder = new StringBuilder();
+                char[] buffer = new char[4096];
+                int read;
+                while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
                 {
-                    StringBuilder builder = new StringBuilder();
-                    char[] buffer = new char[4096];
-                    int read;
-                    while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        builder.Append(buffer, 0, read);
-                        if (builder.Length > MaxPayloadCharacters)
-                            throw new InvalidDataException("重置雷达数据过大");
-                    }
-                    return builder.ToString();
+                    builder.Append(buffer, 0, read);
+                    if (builder.Length > MaxPayloadCharacters)
+                        throw new InvalidDataException("重置雷达数据过大");
                 }
+                return builder.ToString();
             }
         }
 
@@ -476,8 +547,16 @@ namespace QuotaBar
 
         public void Dispose()
         {
+            HttpWebRequest request;
             lock (sync)
+            {
+                if (disposed) return;
                 disposed = true;
+                request = activeRequest;
+                if (timer != null) timer.Dispose();
+            }
+            if (timer != null) NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            if (request != null) request.Abort();
         }
     }
 
@@ -497,7 +576,7 @@ namespace QuotaBar
                     throw new InvalidDataException("重置雷达返回空数据");
 
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
-                serializer.MaxJsonLength = 262144;
+                serializer.MaxJsonLength = ResetRadarService.MaxPayloadCharacters;
                 ResetFeed feed = serializer.Deserialize<ResetFeed>(json);
                 ValidateFeed(feed);
 
@@ -535,6 +614,12 @@ namespace QuotaBar
                 bool fresh = feed.monitor.status == "ok" && lastSuccessful.HasValue &&
                     age.TotalMinutes >= -10d && age.TotalHours <= 30d;
                 result = BuildResult(events, fresh, lastSuccessful, now);
+                if (!fresh && feed.monitor.status == "degraded")
+                {
+                    result.StatusLabel = "源站异常";
+                    result.Detail = "公告源监测暂时异常";
+                    result.LastError = "monitor.degraded: " + feed.monitor.errorCode;
+                }
                 return true;
             }
             catch (Exception ex)
@@ -555,12 +640,9 @@ namespace QuotaBar
         public static ResetRadarData WithNetworkFailure(ResetRadarData previous, string error, DateTimeOffset now)
         {
             ResetRadarData failed = previous == null ? new ResetRadarData() : previous.Clone();
-            string previousLabel = failed.StatusLabel;
             failed.Status = ResetRadarStatus.Offline;
             failed.StatusLabel = "雷达离线";
-            failed.Detail = String.IsNullOrWhiteSpace(failed.EvidencePostId)
-                ? "无法连接非官方重置数据源"
-                : "连接失败；上次结果：" + previousLabel;
+            failed.Detail = "无法连接公告源";
             failed.NetworkAvailable = false;
             failed.IsFromCache = !String.IsNullOrWhiteSpace(failed.EvidencePostId);
             failed.LastError = String.IsNullOrWhiteSpace(error) ? "网络请求失败" : error;
@@ -586,7 +668,7 @@ namespace QuotaBar
             if (!fresh)
             {
                 result.Status = ResetRadarStatus.Offline;
-                result.StatusLabel = "雷达离线";
+                result.StatusLabel = lastSuccessful.HasValue ? "公告过期" : "源站异常";
                 result.Detail = lastSuccessful.HasValue
                     ? "非官方数据已超过 30 小时未更新"
                     : "非官方数据源当前不可用";
@@ -634,7 +716,7 @@ namespace QuotaBar
             }
             result.NetworkAvailable = fresh;
             result.IsFromCache = false;
-            result.LastError = fresh ? String.Empty : "数据过期或监测器降级";
+            result.LastError = fresh ? String.Empty : result.Detail;
             return result;
         }
 

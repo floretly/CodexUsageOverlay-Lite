@@ -279,6 +279,13 @@ namespace QuotaBar
             bool running = IsOverlayRunning();
             statusLabel.Text = running ? "● 悬浮条运行中" : "○ 悬浮条未运行";
             statusLabel.ForeColor = running ? Color.FromArgb(23, 139, 78) : Color.FromArgb(120, 92, 40);
+            if (Visible && !updateCheckRequested)
+            {
+                updateService.RequestCheck();
+                GitHubReleaseUpdateSnapshot current = updateService.Snapshot();
+                if (current.UpdateAvailable)
+                    statusLabel.Text += "     可更新至 v" + current.LatestVersion;
+            }
             PollUpdateCheck();
         }
 
@@ -300,20 +307,17 @@ namespace QuotaBar
                 return;
 
             GitHubReleaseUpdateSnapshot update = updateService.Snapshot();
-            if (update.IsChecking)
+            bool pending = update.IsChecking || !update.LastCheckedUtc.HasValue ||
+                update.LastCheckedUtc.Value < updateCheckStartedUtc;
+            if (pending && DateTime.UtcNow - updateCheckStartedUtc < TimeSpan.FromSeconds(22))
                 return;
-            if (!update.LastCheckedUtc.HasValue || update.LastCheckedUtc.Value < updateCheckStartedUtc)
-            {
-                if (DateTime.UtcNow - updateCheckStartedUtc < TimeSpan.FromSeconds(15))
-                    return;
-            }
 
             updateCheckRequested = false;
             updateButton.Enabled = true;
             updateButton.Text = "检查更新";
-            if (!String.IsNullOrWhiteSpace(update.LastError))
+            if (pending || !String.IsNullOrWhiteSpace(update.LastError))
             {
-                MessageBox.Show(this, update.LastError, "检查更新失败",
+                MessageBox.Show(this, pending ? "检查超时，请稍后重试。" : update.LastError, "检查更新失败",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -341,9 +345,6 @@ namespace QuotaBar
                 return;
             }
 
-            MessageBox.Show(this,
-                "QuotaBar 将关闭并安装更新，完成后会自动启动。",
-                "开始更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Application.Exit();
         }
 

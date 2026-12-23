@@ -26,6 +26,11 @@ internal static class ResetRadarTests
         Run("confidence and countdown are displayed", ConfidenceAndCountdownAreDisplayed);
         Run("completed banner expires at local midnight", CompletedBannerExpiresAtLocalMidnight);
         Run("cached radar is not shown as live", CachedRadarIsNotShownAsLive);
+        Run("offline radar recovers without the UI", RadarRecoveryTests.AutomaticRetryRecoversWithoutUi);
+        Run("manual reconnect bypasses the retry delay", RadarRecoveryTests.ManualReconnectSkipsRetryDelay);
+        Run("concurrent radar refresh requests are coalesced", RadarRecoveryTests.RepeatedRequestsDoNotOverlap);
+        Run("invalid proxy HTML falls back to direct", RadarRecoveryTests.InvalidHtmlFallsBackToDirect);
+        Run("degraded upstream preserves healthy cache", RadarRecoveryTests.DegradedFeedPreservesHealthyCache);
         Run("scheduled headline uses reset time", ScheduledHeadlineUsesResetTime);
         Run("completed reset overrides active schedule", CompletedResetOverridesActiveSchedule);
         Run("completed schedule stays cleared after local midnight", CompletedScheduleStaysClearedAfterLocalMidnight);
@@ -56,6 +61,9 @@ internal static class ResetRadarTests
         Run("valid Pro snapshot repairs cached Free", UsageTrustPolicyTests.ValidProSnapshotRepairsCachedFree);
         Run("rejected usage snapshot leaves cache untouched", UsageTrustPolicyTests.RejectedSnapshotLeavesCacheUntouched);
         Run("newer stable GitHub release is detected", GitHubReleaseUpdateTests.NewerStableReleaseIsDetected);
+        Run("GitHub fallback rejects untrusted or unpublished releases", GitHubReleaseUpdateTests.ApiFallbackRequiresPublishedStableRelease);
+        Run("automatic and manual update checks use appropriate intervals", GitHubReleaseUpdateTests.UpdatePollIntervalsAndManualOverride);
+        Run("update checks recover and report failures", GitHubReleaseUpdateTests.ChecksRecoverAndReportFailures);
         Run("GitHub prerelease is ignored", GitHubReleaseUpdateTests.PrereleaseIsIgnored);
         Run("foreign GitHub release URL is rejected", GitHubReleaseUpdateTests.ForeignReleaseUrlIsRejected);
         Run("current GitHub release does not prompt", GitHubReleaseUpdateTests.CurrentReleaseDoesNotPrompt);
@@ -315,6 +323,8 @@ internal static class ResetRadarTests
             "2026-07-27T06:00:00Z",
             String.Empty), now);
         Assert(data.Status == ResetRadarStatus.Offline, data.Status.ToString());
+        Assert(OverlayForm.GetHeaderRadarLabel(data) == "公告过期" && !data.NetworkAvailable,
+            "stale source was mistaken for a connection failure or a live signal");
     }
 
     private static void BareTimestampIsRejected()

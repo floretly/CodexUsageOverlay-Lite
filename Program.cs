@@ -49,6 +49,10 @@ namespace QuotaBar
                         "RadarSourceUrl=" + radar.SourceUrl,
                         "RadarConfidence=" + (radar.Confidence.HasValue ? radar.Confidence.Value.ToString("0.####", CultureInfo.InvariantCulture) : String.Empty),
                         "RadarNetworkAvailable=" + radar.NetworkAvailable.ToString(CultureInfo.InvariantCulture),
+                        "RadarCheckedAt=" + radar.FetchedAt.ToString("o", CultureInfo.InvariantCulture),
+                        "RadarSourceCheckedAt=" + (radar.LastSuccessfulCheckAt.HasValue
+                            ? radar.LastSuccessfulCheckAt.Value.ToString("o", CultureInfo.InvariantCulture) : String.Empty),
+                        "RadarFromCache=" + radar.IsFromCache.ToString(CultureInfo.InvariantCulture),
                         "RadarLastError=" + radar.LastError
                     };
                     foreach (string line in report) Console.WriteLine(line);
@@ -236,13 +240,14 @@ namespace QuotaBar
         private string lastRadarRevision = String.Empty;
         private string lastRadarClockRevision = String.Empty;
         private string notificationSourceUrl = String.Empty;
-        private string releaseUpdateUrl = String.Empty;
+        private string availableVersion = String.Empty;
+        private string updateButtonText = "检查更新";
+        private DateTime? manualUpdateCheckUtc;
+        private DateTime updateFeedbackUntilUtc;
         private string lastReleaseUpdateRevision = String.Empty;
         private DateTimeOffset? resetRadarDisplayNow;
         private float dpiScale = 1f;
         private bool radarBannerDismissed;
-        private bool radarRefreshRequested;
-        private DateTime radarRefreshRequestedUtc;
         private string settingsRevision;
         private bool rightDownStartedInMainUsage;
         private Rectangle renderedMainUsageBounds = Rectangle.Empty;
@@ -255,7 +260,6 @@ namespace QuotaBar
         private const int BaseOverlayWidth = 720;
         private const int HeaderHorizontalMargin = 12;
         private const int HeaderRightOffset = 26;
-        private const string RunwayPageUrl = "https://www.codexrunway.com/zh.html";
 
         public OverlayForm(UsageService service, OverlaySettings settings)
         {
@@ -276,7 +280,7 @@ namespace QuotaBar
             releaseUpdateNotifyIcon.Text = "QuotaBar 更新";
             releaseUpdateNotifyIcon.BalloonTipClicked += delegate { OpenReleaseUpdate(); };
             releaseUpdateNotifyIcon.DoubleClick += delegate { OpenReleaseUpdate(); };
-            resetRadarBanner = new ResetRadarBannerForm(OpenRunwayPage, DismissRadarBanner);
+            resetRadarBanner = new ResetRadarBannerForm(OpenRadarPage, DismissRadarBanner);
             ApplyNotificationVisibility();
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -327,6 +331,7 @@ namespace QuotaBar
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            resetRadarService.Start();
             NativeMethods.ShowWindow(Handle, NativeMethods.SW_SHOWNOACTIVATE);
         }
 
@@ -334,19 +339,12 @@ namespace QuotaBar
         {
             ReloadSettingsIfChanged();
             CheckForReleaseUpdate();
-            resetRadarService.RequestRefresh(false);
             ResetRadarData latestRadar = resetRadarService.Snapshot();
             bool radarChanged = !String.Equals(latestRadar.RevisionKey, lastRadarRevision, StringComparison.Ordinal);
             if (radarChanged)
             {
                 resetRadar = latestRadar;
                 lastRadarRevision = latestRadar.RevisionKey;
-                radarRefreshRequested = false;
-            }
-            else if (radarRefreshRequested &&
-                DateTime.UtcNow - radarRefreshRequestedUtc >= TimeSpan.FromSeconds(30))
-            {
-                radarRefreshRequested = false;
             }
             if (settings.ResetNotificationsEnabled)
             {
@@ -778,6 +776,12 @@ namespace QuotaBar
                         graphics.FillEllipse(gearHighlight, gearBounds);
                 }
                 graphics.DrawString("\uE713", gearIconFont, textBrush, gearBounds, center);
+                if (availableVersion.Length > 0)
+                {
+                    // Keep a visible update indicator even when Windows suppresses the balloon.
+                    using (Brush badge = new SolidBrush(Color.FromArgb(244, 66, 51)))
+                        graphics.FillEllipse(badge, gearBounds.Right - 5, Math.Max(1, gearBounds.Top - 1), 7, 7);
+                }
                 renderedGearBounds = gearBounds;
             }
         }
@@ -829,16 +833,22 @@ namespace QuotaBar
                 : minutes.ToString(CultureInfo.InvariantCulture) + "分钟";
         }
 
-        private static string GetHeaderRadarLabel(ResetRadarData radar)
+        internal static string GetHeaderRadarLabel(ResetRadarData radar)
         {
+            if (radar.Status == ResetRadarStatus.Loading)
+                return "检测中";
+            if (radar.IsRefreshing && !radar.NetworkAvailable)
+                return "重连中";
+            if (radar.Status == ResetRadarStatus.Offline)
+                return radar.StatusLabel;
+            if (radar.IsFromCache)
+                return "检测中";
             if (radar.Status == ResetRadarStatus.CompletedToday)
                 return "今日已重置";
             if (radar.Status == ResetRadarStatus.ScheduledToday ||
                 radar.Status == ResetRadarStatus.ScheduledUpcoming)
                 return "重置预告";
-            if (radar.Status == ResetRadarStatus.Offline)
-                return "雷达离线";
-            return "暂无信号";
+            return radar.IsRefreshing ? "检测中" : "雷达在线";
         }
 
         public void ExportThemePreviews(string outputDirectory)
@@ -875,6 +885,8 @@ namespace QuotaBar
                 {
                     Status = ResetRadarStatus.NoSignal,
                     StatusLabel = "暂无重置信号",
+                    Detail = "今天没有明确的全局重置信号",
+                    FetchedAt = new DateTimeOffset(2026, 8, 10, 10, 2, 27, TimeSpan.FromHours(8)),
                     NetworkAvailable = true
                 };
                 resetRadarDisplayNow = new DateTimeOffset(2026, 8, 10, 10, 2, 27, TimeSpan.FromHours(8));
@@ -1023,7 +1035,10 @@ namespace QuotaBar
                 DrawResetRadarPanel(graphics, textColor, borderColor, visualSettings);
 
                 graphics.DrawString(ProductInfo.Name + "   v" + ProductInfo.Version, valueFont, textBrush,
-                    new Rectangle(16, ExitBounds.Top, ExitBounds.Left - 26, ExitBounds.Height), left);
+                    new Rectangle(16, ExitBounds.Top, UpdateButtonBounds.Left - 20, ExitBounds.Height), left);
+                bool hasUpdate = availableVersion.Length > 0;
+                DrawInlineBox(graphics, UpdateButtonBounds, hasUpdate ? Color.FromArgb(20, 109, 180) : boxColor, borderColor);
+                graphics.DrawString(updateButtonText, valueFont, hasUpdate ? Brushes.White : textBrush, UpdateButtonBounds, center);
                 DrawInlineBox(graphics, ExitBounds, Color.FromArgb(158, 225, 92, 104), Color.FromArgb(220, 255, 170, 178));
                 using (Brush exitText = new SolidBrush(Color.White))
                 using (StringFormat exitCenter = (StringFormat)center.Clone())
@@ -1091,17 +1106,16 @@ namespace QuotaBar
                     ResetRadarDisplay.ConfidenceSuffix(resetRadar) + " · 非官方";
                 graphics.DrawString(title, titleFont, titleBrush,
                     new Rectangle(panel.Left + 23, panel.Top + 4, Math.Max(40, ResetSourceBounds.Width - 25), 20), left);
-                string detail = ResetRadarDisplay.BuildPrimaryLine(
-                    resetRadar,
-                    displayNow);
+                string detail = ResetRadarDisplay.PanelDetail(resetRadar, displayNow);
                 graphics.DrawString(detail, detailFont, detailBrush,
                     new Rectangle(panel.Left + 10, panel.Top + 23, Math.Max(40, ResetSourceBounds.Width - 12), 19), detailFormat);
 
                 DrawInlineBox(graphics, ResetRadarRefreshBounds,
-                    radarRefreshRequested ? Color.FromArgb(70, dot.R, dot.G, dot.B) :
+                    resetRadar.IsRefreshing ? Color.FromArgb(70, dot.R, dot.G, dot.B) :
                         Color.FromArgb(34, textColor.R, textColor.G, textColor.B),
-                    radarRefreshRequested ? semanticBorder : borderColor);
-                graphics.DrawString(radarRefreshRequested ? "检测中..." : "重新检测",
+                    resetRadar.IsRefreshing ? semanticBorder : borderColor);
+                graphics.DrawString(resetRadar.IsRefreshing ? "检测中…" :
+                    (resetRadar.NetworkAvailable ? "重新检测" : "立即重连"),
                     titleFont, titleBrush, ResetRadarRefreshBounds, center);
 
                 bool enabled = visualSettings.ResetNotificationsEnabled;
@@ -1164,6 +1178,14 @@ namespace QuotaBar
         private Rectangle ResetRadarRefreshBounds { get { Rectangle panel = ResetRadarPanelBounds; return new Rectangle(panel.Right - 184, panel.Top + 9, 82, 28); } }
         private Rectangle ResetNotificationBounds { get { Rectangle panel = ResetRadarPanelBounds; return new Rectangle(panel.Right - 92, panel.Top + 9, 82, 28); } }
         private Rectangle ResetSourceBounds { get { Rectangle panel = ResetRadarPanelBounds; return new Rectangle(panel.Left, panel.Top, Math.Max(80, panel.Width - 192), panel.Height); } }
+        private Rectangle UpdateButtonBounds
+        {
+            get
+            {
+                int left = Math.Min(158, ExitBounds.Left - 126);
+                return new Rectangle(left, 198, Math.Min(154, ExitBounds.Left - left - 8), 30);
+            }
+        }
         private Rectangle ExitBounds { get { return new Rectangle(Math.Max(228, CanvasWidth - 208), 198, 60, 30); } }
         private Rectangle CancelBounds { get { return new Rectangle(Math.Max(296, CanvasWidth - 140), 198, 60, 30); } }
         private Rectangle SaveBounds { get { return new Rectangle(Math.Max(364, CanvasWidth - 72), 198, 60, 30); } }
@@ -1306,7 +1328,10 @@ namespace QuotaBar
             }
             if (e.Button == MouseButtons.Left && ResetRadarBounds.Contains(logicalLocation))
             {
-                ShowRadarBanner();
+                if (ResetRadarBannerForm.ShouldShow(resetRadar))
+                    ShowRadarBanner();
+                else
+                    RequestRadarRefresh();
                 return;
             }
             if (e.Button == MouseButtons.Left && GearBounds.Contains(logicalLocation))
@@ -1328,6 +1353,17 @@ namespace QuotaBar
             else if (BackgroundColorBounds.Contains(logicalLocation)) ChooseInlineColor();
             else if (RefreshMinusBounds.Contains(logicalLocation)) ChangeRefreshSeconds(-5);
             else if (RefreshPlusBounds.Contains(logicalLocation)) ChangeRefreshSeconds(5);
+            else if (UpdateButtonBounds.Contains(logicalLocation))
+            {
+                if (availableVersion.Length > 0) OpenReleaseUpdate();
+                else if (!manualUpdateCheckUtc.HasValue)
+                {
+                    manualUpdateCheckUtc = DateTime.UtcNow;
+                    releaseUpdateService.RequestCheck(true);
+                    CheckForReleaseUpdate();
+                    RefreshInlinePanel();
+                }
+            }
             else if (ExitBounds.Contains(logicalLocation)) Application.Exit();
             else if (CancelBounds.Contains(logicalLocation)) CloseInlineSettings(false);
             else if (SaveBounds.Contains(logicalLocation)) CloseInlineSettings(true);
@@ -1431,11 +1467,8 @@ namespace QuotaBar
 
         private void RequestRadarRefresh()
         {
-            if (radarRefreshRequested)
-                return;
-            radarRefreshRequested = true;
-            radarRefreshRequestedUtc = DateTime.UtcNow;
             resetRadarService.RequestRefresh(true);
+            resetRadar = resetRadarService.Snapshot();
             RefreshInlinePanel();
         }
 
@@ -1458,15 +1491,35 @@ namespace QuotaBar
         {
             releaseUpdateService.RequestCheck();
             GitHubReleaseUpdateSnapshot update = releaseUpdateService.Snapshot();
-            if (!update.UpdateAvailable || String.IsNullOrWhiteSpace(update.ReleaseUrl))
+            DateTime now = DateTime.UtcNow;
+            if (manualUpdateCheckUtc.HasValue &&
+                (!update.IsChecking || now - manualUpdateCheckUtc.Value >= TimeSpan.FromSeconds(22)))
+            {
+                manualUpdateCheckUtc = null;
+                updateFeedbackUntilUtc = now.AddSeconds(5);
+            }
+            string version = update.UpdateAvailable ? update.LatestVersion : String.Empty;
+            string label = version.Length > 0 ? "更新至 v" + version :
+                manualUpdateCheckUtc.HasValue ? "检查中…" :
+                now >= updateFeedbackUntilUtc ? "检查更新" :
+                (update.IsChecking || !String.IsNullOrEmpty(update.LastError)) ? "检查失败，重试" : "已是最新版本";
+            if (availableVersion != version || updateButtonText != label)
+            {
+                availableVersion = version;
+                updateButtonText = label;
+                lastRenderedText = String.Empty;
+            }
+            if (version.Length == 0)
+            {
+                releaseUpdateNotifyIcon.Visible = false;
                 return;
-
-            string revision = update.LatestVersion + "|" + update.ReleaseUrl;
+            }
+            string revision = version + "|" + update.ReleaseUrl;
             if (String.Equals(revision, lastReleaseUpdateRevision, StringComparison.Ordinal))
                 return;
 
             lastReleaseUpdateRevision = revision;
-            releaseUpdateUrl = update.ReleaseUrl;
+            releaseUpdateNotifyIcon.Text = "QuotaBar 新版本 v" + version.Substring(0, Math.Min(32, version.Length));
             releaseUpdateNotifyIcon.Visible = true;
             releaseUpdateNotifyIcon.ShowBalloonTip(
                 10000,
@@ -1477,7 +1530,6 @@ namespace QuotaBar
 
         private void OpenReleaseUpdate()
         {
-            releaseUpdateNotifyIcon.Visible = false;
             GitHubReleaseUpdateSnapshot update = releaseUpdateService.Snapshot();
             if (update.UpdateAvailable && !String.IsNullOrWhiteSpace(update.ReleaseUrl))
             {
@@ -1493,9 +1545,6 @@ namespace QuotaBar
                     string error;
                     if (UpdateInstaller.TryStartUpdate(update, out error))
                     {
-                        MessageBox.Show(this,
-                            "QuotaBar 将关闭并安装更新，完成后会自动启动。",
-                            "开始更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         Application.Exit();
                         return;
                     }
@@ -1504,17 +1553,17 @@ namespace QuotaBar
                     return;
                 }
             }
-            OpenExternalUrl(releaseUpdateUrl);
         }
 
         private void OpenRadarSource()
         {
-            OpenExternalUrl(resetRadar == null ? String.Empty : resetRadar.SourceUrl);
+            OpenExternalUrl(ResetRadarBannerForm.ShouldShow(resetRadar)
+                ? resetRadar.SourceUrl : ResetRadarService.SiteUrl);
         }
 
-        private void OpenRunwayPage()
+        private void OpenRadarPage()
         {
-            OpenExternalUrl(RunwayPageUrl);
+            OpenExternalUrl(ResetRadarService.SiteUrl);
         }
 
         private void DismissRadarBanner()
@@ -1549,10 +1598,9 @@ namespace QuotaBar
                 return;
             bool isTiboStatus = String.Equals(uri.Host, "x.com", StringComparison.OrdinalIgnoreCase) &&
                 Regex.IsMatch(uri.AbsolutePath, @"^/thsottiaux/status/\d{1,30}$", RegexOptions.CultureInvariant);
-            bool isRunwayPage = String.Equals(uri.Host, "www.codexrunway.com", StringComparison.OrdinalIgnoreCase) &&
-                String.Equals(uri.AbsolutePath, "/zh.html", StringComparison.Ordinal);
+            bool isRadarPage = String.Equals(uri.AbsoluteUri, ResetRadarService.SiteUrl, StringComparison.Ordinal);
             bool isGitHubRelease = GitHubReleaseUpdateService.IsAllowedReleaseUrl(uri.AbsoluteUri);
-            if (!isTiboStatus && !isRunwayPage && !isGitHubRelease)
+            if (!isTiboStatus && !isRadarPage && !isGitHubRelease)
                 return;
             try
             {

@@ -30,6 +30,7 @@ New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
     (Join-Path $projectRoot 'tests\OverlayInteractionTests.cs') `
     (Join-Path $projectRoot 'tests\UsageTrustPolicyTests.cs') `
     (Join-Path $projectRoot 'tests\GitHubReleaseUpdateTests.cs') `
+    (Join-Path $projectRoot 'tests\RadarRecoveryTests.cs') `
     (Join-Path $projectRoot 'tests\ResetRadarTests.cs')
 
 if ($LASTEXITCODE -ne 0) {

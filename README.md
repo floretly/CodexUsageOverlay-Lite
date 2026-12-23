@@ -2,7 +2,7 @@
 
 **在 Windows 的 Codex 窗口顶部查看剩余额度和重置时间。** 移动窗口、最大化或切换显示器时，额度条会跟着移动。切换到其他应用时，它会自动隐藏。
 
-[下载 QuotaBar v1.0.19](https://github.com/floretly/QuotaBar/releases/download/v1.0.19/QuotaBar-Setup-1.0.19.exe) · [SHA-256 校验文件](https://github.com/floretly/QuotaBar/releases/download/v1.0.19/SHA256SUMS.txt) · [全部版本](https://github.com/floretly/QuotaBar/releases)
+[下载 QuotaBar v1.0.20](https://github.com/floretly/QuotaBar/releases/download/v1.0.20/QuotaBar-Setup-1.0.20.exe) · [SHA-256 校验文件](https://github.com/floretly/QuotaBar/releases/download/v1.0.20/SHA256SUMS.txt) · [全部版本](https://github.com/floretly/QuotaBar/releases)
 
 ![QuotaBar 彩字主题预览，依次显示 5 小时额度、周额度、重置券、累计 Token 和重置雷达](docs/images/themes/rainbow-text-collapsed.png)
 
@@ -22,19 +22,25 @@
 ## 安装和升级
 
 1. 在 Windows 10 或 11 上打开 Codex 桌面应用并登录。QuotaBar 使用本机 Codex CLI 的 `app-server` 接口读取用量，需要可用的 CLI 和 .NET Framework 4.x。
-2. 运行 `QuotaBar-Setup-1.0.19.exe`。安装程序只为当前用户安装，创建桌面和登录时自动启动的快捷方式，无需管理员权限。
+2. 运行 `QuotaBar-Setup-1.0.20.exe`。安装程序只为当前用户安装，创建桌面和登录时自动启动的快捷方式，无需管理员权限。
 3. 启动 QuotaBar，点击 Codex 窗口。多窗口时，额度条跟随当前获得焦点的窗口。
 
-**从 Codex Usage Overlay Lite v1.0.18 或更早版本升级**时，请从 [QuotaBar 发布页](https://github.com/floretly/QuotaBar/releases/latest) 手动下载并覆盖安装一次。旧版只识别原仓库地址。升级会沿用原安装目录，首次启动时自动迁移旧版设置和缓存。此后 QuotaBar 从新仓库检查更新。
+**正在使用 QuotaBar v1.0.19** 的用户可以打开桌面的 **QuotaBar 控制面板 → 检查更新**，或点击系统更新通知。v1.0.18 及更早版本只识别原仓库地址，需要从 [QuotaBar 发布页](https://github.com/floretly/QuotaBar/releases/latest) 手动下载并覆盖安装一次。
 
-全新安装的程序默认位于 `%LOCALAPPDATA%\Programs\QuotaBar`。在桌面打开 **QuotaBar 控制面板**，可以启动或重启额度条、打开设置、查看安装目录及检查更新。发现新版本后，确认更新才会下载安装包。QuotaBar 会核对同一版本的 SHA-256 校验值，校验失败时停止安装。
+从 v1.0.20 起，安装器会将已登记的默认安装目录 `%LOCALAPPDATA%\Programs\Codex Usage Overlay Lite` 迁至 `%LOCALAPPDATA%\Programs\QuotaBar`，同步更新桌面、开始菜单、登录自启和卸载路径。自定义安装目录保持不变。设置和缓存会保留，无法识别的文件留在原处。如果迁移目标已有文件，安装器会停止，请先检查并备份冲突文件。
+
+### 如何收到更新提醒
+
+从 v1.0.20 起，额度条启动时会检查 GitHub 最新正式版，此后每 30 分钟检查一次，失败后 5 分钟重试。发现新版本时，Windows 会尝试发送通知，齿轮旁会出现红点。即使错过通知，也可以打开齿轮，点击底部的 **更新至 v…**，或在 **QuotaBar 控制面板** 中检查更新。
+
+确认更新后，QuotaBar 会下载安装包并核对同一版本的 SHA-256 校验值。校验通过后会安装并重新启动额度条，校验失败时会停止安装。
 
 ## 日常使用
 
 | 操作 | 效果 |
 | --- | --- |
 | 点击右侧齿轮 | 展开设置，调整字体、字号、主题和自动刷新间隔，点击“保存”生效 |
-| 点击雷达状态 | 重新查看当前可用的重置提醒 |
+| 点击雷达状态 | 有活动公告时重新打开提醒卡片，其他时候立即检测或重连 |
 | 关闭提醒卡片 | 记住已关闭的公告，出现新公告时再提示 |
 | 右键点击额度数字所在区域 | 退出 QuotaBar，Codex 继续运行 |
 
@@ -42,7 +48,13 @@
 
 ![QuotaBar 展开的设置面板，展示字体、外观、刷新间隔和重置雷达设置](docs/images/themes/neon-blue-expanded.png)
 
-重置雷达使用 [Codex Runway](https://www.codexrunway.com/zh.html) 的非官方公开公告，支持 Windows 通知。公告时间供参考，具体额度和重置时间以账户返回的数据为准。雷达离线时，个人额度仍可独立刷新。
+重置雷达读取 [Did Codex Reset](https://didcodexreset.com/zh.html) 的非官方公开公告，支持 Windows 通知。公告时间供参考，具体额度和重置时间以账户返回的数据为准。雷达离线时，个人额度仍可独立刷新。
+
+### 雷达离线时如何重连
+
+点击顶部的 **雷达离线**，或打开齿轮设置，在重置雷达一栏点击 **立即重连**。检测中重复点击不会发起并行请求。恢复后会显示 **雷达在线** 或当前公告，设置中可查看检测时间。雷达在线且没有公告，表示当前没有可用的全局重置信号。
+
+雷达正常时每 10 分钟检查一次。连接失败后，后台会在 30 秒后自动重试，Windows 报告网络恢复时会提前重试。设置中会显示下次重试时间。若显示 **源站异常**、**公告过期** 或 **数据异常**，表示上游监测异常、公告源超过 30 小时未成功检查或返回内容未通过校验。程序会继续重试，不会用旧缓存发出重置通知。
 
 ## 连接排查
 
@@ -87,14 +99,14 @@ codex login --device-auth
 - 设置和额度缓存保存在 `%LOCALAPPDATA%\QuotaBar` 中，分别为 `settings.ini` 和 `usage-cache.ini`。后者含有用量数据，请勿公开分享。
 - QuotaBar 通过本机 CLI 请求账户及用量信息，不直接读写 `~/.codex/auth.json`，不扫描会话目录，也不上传对话正文、邮箱、密码、令牌或设备授权信息。
 - `--snapshot` 诊断报告只包含窗口状态、数据来源和错误标记。提交问题时只需附上这三项和程序版本。
-- 版本检查访问 GitHub，重置雷达读取 Codex Runway 的公开信息。QuotaBar 无需修改 Codex 主程序或 Windows 安全策略。
+- 版本检查访问 GitHub，重置雷达读取 Did Codex Reset 的公开信息。QuotaBar 无需修改 Codex 主程序或 Windows 安全策略。
 
 ## 部署和开发
 
 可在下载目录中执行静默安装。
 
 ```powershell
-.\QuotaBar-Setup-1.0.19.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+.\QuotaBar-Setup-1.0.20.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 ```
 
 如需从源码构建，在仓库根目录运行测试与构建脚本。脚本使用 Windows 自带的 .NET Framework 编译器。
@@ -104,7 +116,7 @@ powershell.exe -NoProfile -File .\test.ps1
 powershell.exe -NoProfile -File .\build.ps1
 ```
 
-构建产物为 `bin\QuotaBar.exe` 和 `bin\QuotaBarLauncher.exe`。使用 Inno Setup 编译 `installer.iss` 可生成安装包。发布时同步更新版本号、构建产物和下载链接，向同一 GitHub Release 上传安装包与 `SHA256SUMS.txt`。
+构建产物为 `bin\QuotaBar.exe` 和 `bin\QuotaBarLauncher.exe`。使用 Inno Setup 编译 `installer.iss` 可生成安装包。发布时同步更新版本号、构建产物和下载链接，在同一 GitHub Release 中附上 `QuotaBar-Setup-<版本号>.exe` 与 `SHA256SUMS.txt`，使用 `v主版本.次版本.修订号` 标签并标记为 Latest 正式版。仅推送提交或标签不会触发客户端更新提示。
 
 ## 许可证和来源
 
