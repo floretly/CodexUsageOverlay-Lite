@@ -1,6 +1,6 @@
 using System;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal sealed class UsageData
     {

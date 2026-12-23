@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal static class UsageTrustPolicyTests
     {
@@ -171,6 +171,33 @@ namespace CodexUsageOverlay
             UsageDataMerger.MergeInto(cached, both);
             Assert(cached.ShortRemaining == 80 && cached.ShortWindowMinutes == 300 &&
                 cached.ShortResetText == both.ShortResetText, "new Plus short window was not restored");
+        }
+
+        public static void LegacyPreferencesAreImportedOnce()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "QuotaBar-test-" + Guid.NewGuid().ToString("N"));
+            string source = Path.Combine(root, "old");
+            string destination = Path.Combine(root, "new");
+            Directory.CreateDirectory(source);
+            try
+            {
+                string[] names = { "settings.ini", "usage-cache.ini", "reset-radar-cache.json", "reset-radar-state.ini" };
+                foreach (string name in names)
+                    File.WriteAllText(Path.Combine(source, name), "legacy");
+                File.WriteAllText(Path.Combine(source, "snapshot.txt"), "diagnostic");
+                AppDataPaths.ImportPreferences(source, destination);
+                Assert(Directory.GetFiles(destination).Length == names.Length, "unexpected files migrated");
+                foreach (string name in names)
+                    Assert(File.ReadAllText(Path.Combine(destination, name)) == "legacy", "lost " + name);
+                File.WriteAllText(Path.Combine(destination, "settings.ini"), "new");
+                AppDataPaths.ImportPreferences(source, destination);
+                Assert(File.ReadAllText(Path.Combine(destination, "settings.ini")) == "new", "settings overwritten");
+                Assert(File.ReadAllText(Path.Combine(source, "settings.ini")) == "legacy", "original changed");
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
         }
 
         public static void LegacyProCacheIsCleanedOnStartup()

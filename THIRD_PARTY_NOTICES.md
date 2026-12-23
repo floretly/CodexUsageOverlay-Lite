@@ -11,8 +11,7 @@ The Tibo reset-feed schema validation and local-day reset evaluation behavior in
 - Windows adaptation and modifications: 2026-08-10
 
 The Windows UI, Codex `app-server` integration, installer, and operating-system
-adapters in this repository are implemented in C#/.NET Framework for Codex Usage
-Overlay Lite. This project is distributed under the GNU Affero General Public License,
+adapters in this repository are implemented in C#/.NET Framework for QuotaBar. This project is distributed under the GNU Affero General Public License,
 version 3. See `LICENSE` for the complete terms.
 
 Codex Runway and its public status feed are independent, non-official resources.

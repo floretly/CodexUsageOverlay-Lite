@@ -6,7 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Web.Script.Serialization;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal sealed class CodexAppServerClient : IDisposable
     {
@@ -119,8 +119,8 @@ namespace CodexUsageOverlay
             }
 
             Dictionary<string, object> clientInfo = new Dictionary<string, object>();
-            clientInfo["name"] = "codex_usage_overlay";
-            clientInfo["title"] = "Codex Usage Overlay";
+            clientInfo["name"] = "quotabar";
+            clientInfo["title"] = ProductInfo.Name;
             clientInfo["version"] = ProductInfo.Version;
             Dictionary<string, object> initializeParams = new Dictionary<string, object>();
             initializeParams["clientInfo"] = clientInfo;

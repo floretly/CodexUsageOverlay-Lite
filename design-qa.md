@@ -1,51 +1,34 @@
-# Design QA — Theme-controlled plain text header
+# QuotaBar 显示与交互检查
 
-- Layout reference: `C:\Users\sothing\AppData\Local\Temp\codex-clipboard-39d6245f-107e-4c3b-a7a9-bad540a8d38c.png`
-- Color-control reference: `C:\Users\sothing\AppData\Local\Temp\codex-clipboard-41ab3e42-d305-4cb7-bfaa-29c2d7744612.png`
-- User override: keep the settings key permanently visible
-- User override: appearance presets and the custom-color control own all header text color; do not assign independent colors to individual fields
-- Implementation screenshot: `C:\Users\sothing\Documents\ChatGPT\额度组件\ui-preview\frosted-glass-collapsed.png`
-- Theme comparison: `C:\Users\sothing\Documents\ChatGPT\额度组件\ui-preview\theme-controlled-plain-text-montage.png`
-- Implementation pixels: 720 × 30 at 1× preview density and the configured 8.5 pt font size
-- State: collapsed overlay, no reset signal, representative usage values
+## 预览基准
 
-## Full-view comparison evidence
+使用 100% 缩放、8.5 pt 字号，检查 720 × 30 逻辑像素的收起状态。预览使用固定示例值，不依赖登录账户。窗口宽度受限或显示器缩放变化时，还需在 Codex 窗口中检查实际布局。
 
-The five-row comparison renders the same header under 荧光蓝, 磨砂, 渐变橙, 渐变粉, and 彩字. The information order, one-line baseline, bold key values, separators, no-signal dot, and permanently visible settings key stay unchanged while the selected appearance controls the entire header color.
+| 主题 | 收起状态 | 设置面板 |
+| --- | --- | --- |
+| 荧光蓝 | [额度条](docs/images/themes/neon-blue-collapsed.png) | [面板](docs/images/themes/neon-blue-expanded.png) |
+| 磨砂 | [额度条](docs/images/themes/frosted-glass-collapsed.png) | [面板](docs/images/themes/frosted-glass-expanded.png) |
+| 渐变橙 | [额度条](docs/images/themes/orange-gradient-collapsed.png) | [面板](docs/images/themes/orange-gradient-expanded.png) |
+| 渐变粉 | [额度条](docs/images/themes/pink-gradient-collapsed.png) | [面板](docs/images/themes/pink-gradient-expanded.png) |
+| 彩字 | [额度条](docs/images/themes/rainbow-text-collapsed.png) | [面板](docs/images/themes/rainbow-text-expanded.png) |
 
-## Focused-region evidence
+在仓库根目录构建后，用以下命令导出预览。
 
-The component is only 30 px tall and every glyph is readable at native size in the comparison. Each monochrome preset produces a distinct whole-line color, while 彩字 produces a continuous orange-to-pink-to-purple-to-blue gradient across the same line. The custom-color path supplies the same shared display-text brush and therefore does not need an independent field-color override.
+```powershell
+Start-Process -FilePath .\bin\QuotaBar.exe -ArgumentList '--export-theme-previews=docs\images\themes' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -Wait
+```
 
-## Comparison history
+## 布局与套餐切换
 
-### First pass
+- Plus 的信息顺序为 5 小时额度、周额度、重置券、累计 Token、雷达状态、设置齿轮。两组额度各自显示对应的重置时间。
+- Pro 和 Pro Lite 的第一项为周额度。5 小时标签、百分比、时间和相邻分隔线应同时消失。其余内容重新居中，并保留轻微向右的视觉校正。
+- 在周额度保持相同的情况下切换套餐，确认仍会重新绘制。切回 Plus 后，旧账户的短周期数字和重置时间不应重现。
+- 标签使用常规字重，关键数值加粗。各组共用一条基线，分隔线粗细和间距一致，外层背景透明。
+- 设置齿轮在鼠标离开后保持可见。切换套餐、调整字号、跨显示器移动窗口后，检查齿轮、雷达和主额度区域的点击位置是否跟随内容移动。
+- 右键点击主额度区域只退出 QuotaBar。点击雷达状态可重新打开当前有效的[提醒卡片](docs/images/themes/reset-radar-banner.png)，关闭时检查[关闭按钮状态](docs/images/themes/reset-radar-banner-close.png)。
 
-- P1: the plain-text layout initially assigned pink, purple, blue, and blue-gray colors directly to separate information fields.
-- P1: those field-specific brushes bypassed the existing 外观 presets and 自定义 color control, so changing the setting did not own the complete header color as requested.
+## 主题回归记录
 
-### Fixes
+早期纯文本布局为各项数据单独指定颜色，导致“外观”和自定义颜色无法控制整行。后续修复让标题栏统一使用主题的 `textColor` 和 `CreateDisplayTextBrush`，同时从主题颜色派生分隔线和交互高亮。
 
-- Passed the existing theme-derived `textColor` into the plain-text header renderer.
-- Replaced all field-specific brushes with the shared display-text brush used by the active appearance setting.
-- Preserved the existing 彩字 whole-line gradient behavior through `CreateDisplayTextBrush`.
-- Derived divider and interaction-highlight colors from the active theme color instead of fixed RGB values.
-- Kept the plain layout, transparent surface, configurable font size, bold value hierarchy, status dot, settings key, and optical right offset unchanged.
-
-### Final pass
-
-- The five built-in appearance previews have distinct hashes and visibly distinct color output.
-- The 彩字 preview visibly gradients across the entire header instead of coloring fields independently.
-- 自定义 uses the same theme-derived `textColor` path as the built-in monochrome presets.
-- The settings control remains visible at rest and retains its existing click target.
-- Automated rendering and interaction tests pass, and no actionable P0, P1, or P2 findings remain.
-
-## Required fidelity surfaces
-
-- Fonts and typography: one configurable font size and baseline; labels regular and key values bold.
-- Spacing and layout rhythm: five compact data groups plus the settings control, separated by identical thin vertical rules; confirmed rightward optical offset retained.
-- Colors and visual tokens: all text, the status dot, separators, and interaction highlights derive from the selected appearance/custom color; 彩字 retains the whole-line gradient.
-- Surface: the outer header remains transparent.
-- Copy and content: `5小时`, `周`, `重置券`, `Token`, and radar state map directly to live data in the target order.
-
-final result: passed
+此前的五种预设对比确认了单色主题整行换色，彩字主题从橙、粉、紫连续过渡到蓝色。复查时需另外选择自定义颜色，覆盖普通文字、加粗数值、雷达圆点、分隔线和交互高亮。可用 `test.ps1` 检查渲染、点击行为、套餐切换与旧缓存清理。

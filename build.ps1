@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $iconPath) -or
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
 & $compiler /nologo /target:winexe /optimize+ /platform:anycpu `
-    "/out:$outputDir\CodexUsageOverlay.exe" `
+    "/out:$outputDir\QuotaBar.exe" `
     "/win32icon:$iconPath" `
     "/win32manifest:$manifestPath" `
     /reference:System.dll `
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 & $compiler /nologo /target:winexe /optimize+ /platform:anycpu `
-    "/out:$outputDir\CodexUsageOverlayLauncher.exe" `
+    "/out:$outputDir\QuotaBarLauncher.exe" `
     "/win32icon:$iconPath" `
     "/win32manifest:$manifestPath" `
     /reference:System.dll `
@@ -60,5 +60,5 @@ if ($LASTEXITCODE -ne 0) {
     throw "Launcher build failed with exit code $LASTEXITCODE"
 }
 
-Get-Item -LiteralPath (Join-Path $outputDir 'CodexUsageOverlay.exe')
-Get-Item -LiteralPath (Join-Path $outputDir 'CodexUsageOverlayLauncher.exe')
+Get-Item -LiteralPath (Join-Path $outputDir 'QuotaBar.exe')
+Get-Item -LiteralPath (Join-Path $outputDir 'QuotaBarLauncher.exe')

@@ -4,7 +4,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal sealed class GitHubReleaseUpdateSnapshot
     {
@@ -26,10 +26,10 @@ namespace CodexUsageOverlay
     {
         public const string CurrentVersion = ProductInfo.Version;
         public const string LatestReleaseUrl =
-            "https://github.com/floretly/CodexUsageOverlay-Lite/releases/latest";
+            ProductInfo.ReleasesUrl + "latest";
 
         private const string AllowedReleasePrefix =
-            "/floretly/CodexUsageOverlay-Lite/releases/tag/";
+            ProductInfo.RepositoryPath + "/releases/tag/";
         private const int RequestTimeoutMilliseconds = 10000;
         private static readonly TimeSpan MinimumCheckInterval = TimeSpan.FromHours(24d);
         private static readonly Regex StableVersionPattern = new Regex(
@@ -133,7 +133,7 @@ namespace CodexUsageOverlay
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(LatestReleaseUrl);
             request.Method = "GET";
             request.Accept = "text/html";
-            request.UserAgent = "CodexUsageOverlay/" + CurrentVersion;
+            request.UserAgent = ProductInfo.UserAgent;
             request.Timeout = RequestTimeoutMilliseconds;
             request.ReadWriteTimeout = RequestTimeoutMilliseconds;
             request.AllowAutoRedirect = false;
@@ -201,8 +201,8 @@ namespace CodexUsageOverlay
             if (!SemanticVersion.TryParse(releaseTag, out latest))
                 return String.Empty;
 
-            string fileName = "CodexUsageOverlay-Lite-Setup-" + latest.DisplayVersion + ".exe";
-            return "https://github.com/floretly/CodexUsageOverlay-Lite/releases/download/" +
+            string fileName = ProductInfo.InstallerPrefix + latest.DisplayVersion + ".exe";
+            return ProductInfo.ReleasesUrl + "download/" +
                 Uri.EscapeDataString(releaseTag) + "/" + Uri.EscapeDataString(fileName);
         }
 

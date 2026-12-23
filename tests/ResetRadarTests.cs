@@ -1,6 +1,6 @@
 using System;
 using System.Globalization;
-using CodexUsageOverlay;
+using QuotaBar;
 
 internal static class ResetRadarTests
 {
@@ -50,6 +50,7 @@ internal static class ResetRadarTests
         Run("partial Pro refresh preserves compatible fields", UsageTrustPolicyTests.PartialWeeklyWindowPreservesCachedFields);
         Run("Plus and Pro switch without stale short quota", UsageTrustPolicyTests.PlusAndProSwitchWithoutStaleShortQuota);
         Run("legacy Pro cache is cleaned on startup", UsageTrustPolicyTests.LegacyProCacheIsCleanedOnStartup);
+        Run("QuotaBar imports only missing settings and caches", UsageTrustPolicyTests.LegacyPreferencesAreImportedOnce);
         Run("header text changes with plan alone", UsageTrustPolicyTests.DisplayTextTracksPlanEvenWithIdenticalValues);
         Run("explicit zero reset credits override cache", UsageTrustPolicyTests.ExplicitZeroCreditsOverridesCachedCount);
         Run("valid Pro snapshot repairs cached Free", UsageTrustPolicyTests.ValidProSnapshotRepairsCachedFree);

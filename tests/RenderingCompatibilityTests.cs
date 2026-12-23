@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal static class RenderingCompatibilityTests
     {

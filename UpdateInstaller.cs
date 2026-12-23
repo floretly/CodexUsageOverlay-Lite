@@ -6,13 +6,13 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal static class UpdateInstaller
     {
         private const int RequestTimeoutMilliseconds = 30000;
         private const long MaximumInstallerBytes = 100L * 1024L * 1024L;
-        private const string InstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS";
+        private const string InstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /STARTQUOTABAR=1";
         private static readonly Regex Sha256Pattern = new Regex(
             "^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant);
 
@@ -26,10 +26,10 @@ namespace CodexUsageOverlay
                 return false;
             }
 
-            string releaseTag = ExtractReleaseTag(update.ReleaseUrl);
-            string installerName = "CodexUsageOverlay-Lite-Setup-" + update.LatestVersion + ".exe";
+            Uri installerUri = new Uri(installerUrl);
+            string installerName = Path.GetFileName(installerUri.LocalPath);
             string tempDirectory = Path.Combine(
-                Path.GetTempPath(), "CodexUsageOverlay-update-" + Guid.NewGuid().ToString("N"));
+                Path.GetTempPath(), "QuotaBar-update-" + Guid.NewGuid().ToString("N"));
             string installerPath = Path.Combine(tempDirectory, installerName);
             string sumsPath = Path.Combine(tempDirectory, "SHA256SUMS.txt");
 
@@ -37,9 +37,7 @@ namespace CodexUsageOverlay
             {
                 Directory.CreateDirectory(tempDirectory);
                 Download(installerUrl, installerPath);
-                Download(
-                    "https://github.com/floretly/CodexUsageOverlay-Lite/releases/download/" +
-                    Uri.EscapeDataString(releaseTag) + "/SHA256SUMS.txt", sumsPath);
+                Download(new Uri(installerUri, "SHA256SUMS.txt").AbsoluteUri, sumsPath);
                 VerifySha256(installerPath, installerName, sumsPath);
 
                 Process.Start(new ProcessStartInfo
@@ -57,18 +55,6 @@ namespace CodexUsageOverlay
                 error = "更新下载或校验失败：" + exception.Message;
                 return false;
             }
-        }
-
-        private static string ExtractReleaseTag(string releaseUrl)
-        {
-            Uri uri;
-            if (!Uri.TryCreate(releaseUrl, UriKind.Absolute, out uri))
-                throw new InvalidDataException("Release 地址无效。");
-            const string prefix = "/floretly/CodexUsageOverlay-Lite/releases/tag/";
-            string path = uri.AbsolutePath;
-            if (!path.StartsWith(prefix, StringComparison.Ordinal))
-                throw new InvalidDataException("Release 地址不属于指定仓库。");
-            return Uri.UnescapeDataString(path.Substring(prefix.Length));
         }
 
         private static void Download(string url, string destinationPath)

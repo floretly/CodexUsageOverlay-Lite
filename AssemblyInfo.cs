@@ -1,8 +1,9 @@
 using System.Reflection;
+using QuotaBar;
 
-[assembly: AssemblyTitle("Codex Usage Overlay Lite")]
-[assembly: AssemblyProduct("Codex Usage Overlay Lite")]
+[assembly: AssemblyTitle(ProductInfo.Name)]
+[assembly: AssemblyProduct(ProductInfo.Name)]
 [assembly: AssemblyCompany("Floretly")]
-[assembly: AssemblyVersion("1.0.18.0")]
-[assembly: AssemblyFileVersion("1.0.18.0")]
-[assembly: AssemblyInformationalVersion("1.0.18")]
+[assembly: AssemblyVersion(ProductInfo.Version + ".0")]
+[assembly: AssemblyFileVersion(ProductInfo.Version + ".0")]
+[assembly: AssemblyInformationalVersion(ProductInfo.Version)]

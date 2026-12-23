@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal static class Program
     {
@@ -57,7 +57,8 @@ namespace CodexUsageOverlay
                 }
             }
 
-            OverlaySettings settings = OverlaySettingsStore.Load();
+            OverlaySettings settings = String.IsNullOrWhiteSpace(previewOutput)
+                ? OverlaySettingsStore.Load() : new OverlaySettings();
             using (UsageService service = new UsageService())
             {
                 if (!String.IsNullOrWhiteSpace(previewOutput))
@@ -98,6 +99,7 @@ namespace CodexUsageOverlay
                 }
 
                 bool created;
+                // Share the original mutex so a running legacy copy cannot draw a second bar.
                 using (Mutex mutex = new Mutex(true, "Local\\CodexUsageOverlay-7E2EBB20", out created))
                 {
                     if (!created)
@@ -216,7 +218,7 @@ namespace CodexUsageOverlay
         private readonly System.Windows.Forms.Timer timer;
         private OverlaySettings settings;
         private IntPtr codexWindow = IntPtr.Zero;
-        private string displayText = "Codex 用量正在载入";
+        private string displayText = "QuotaBar 正在读取额度";
         private UsageData displayUsage = new UsageData();
         private string lastRenderedText = String.Empty;
         private Rectangle lastRenderedBounds = Rectangle.Empty;
@@ -265,13 +267,13 @@ namespace CodexUsageOverlay
             resetRadar = resetRadarService.Snapshot();
             resetNotifyIcon = new NotifyIcon();
             resetNotifyIcon.Icon = SystemIcons.Information;
-            resetNotifyIcon.Text = "Codex · 重置雷达";
+            resetNotifyIcon.Text = "QuotaBar · 重置雷达";
             resetNotifyIcon.BalloonTipClicked += delegate { OpenExternalUrl(notificationSourceUrl); };
             resetNotifyIcon.DoubleClick += delegate { OpenRadarSource(); };
             releaseUpdateService = new GitHubReleaseUpdateService();
             releaseUpdateNotifyIcon = new NotifyIcon();
             releaseUpdateNotifyIcon.Icon = SystemIcons.Information;
-            releaseUpdateNotifyIcon.Text = "Codex Usage Overlay Lite 更新";
+            releaseUpdateNotifyIcon.Text = "QuotaBar 更新";
             releaseUpdateNotifyIcon.BalloonTipClicked += delegate { OpenReleaseUpdate(); };
             releaseUpdateNotifyIcon.DoubleClick += delegate { OpenReleaseUpdate(); };
             resetRadarBanner = new ResetRadarBannerForm(OpenRunwayPage, DismissRadarBanner);
@@ -858,6 +860,7 @@ namespace CodexUsageOverlay
             {
                 displayUsage = new UsageData
                 {
+                    Plan = "Plus",
                     ShortRemaining = 54,
                     ShortWindowMinutes = 300,
                     ShortResetText = "19:17",
@@ -895,6 +898,13 @@ namespace CodexUsageOverlay
                     using (Bitmap expanded = BuildRenderedBitmap())
                         expanded.Save(Path.Combine(outputDirectory, names[index] + "-expanded.png"), ImageFormat.Png);
                 }
+
+                displayUsage.Plan = "Pro";
+                settingsExpanded = false;
+                draftSettings = null;
+                Height = HeaderHeight;
+                using (Bitmap weekly = BuildRenderedBitmap())
+                    weekly.Save(Path.Combine(outputDirectory, "rainbow-text-weekly.png"), ImageFormat.Png);
 
                 OverlaySettings bannerSettings = originalSettings.Clone();
                 bannerSettings.Theme = "RainbowText";
@@ -1012,6 +1022,8 @@ namespace CodexUsageOverlay
 
                 DrawResetRadarPanel(graphics, textColor, borderColor, visualSettings);
 
+                graphics.DrawString(ProductInfo.Name + "   v" + ProductInfo.Version, valueFont, textBrush,
+                    new Rectangle(16, ExitBounds.Top, ExitBounds.Left - 26, ExitBounds.Height), left);
                 DrawInlineBox(graphics, ExitBounds, Color.FromArgb(158, 225, 92, 104), Color.FromArgb(220, 255, 170, 178));
                 using (Brush exitText = new SolidBrush(Color.White))
                 using (StringFormat exitCenter = (StringFormat)center.Clone())
@@ -1458,8 +1470,8 @@ namespace CodexUsageOverlay
             releaseUpdateNotifyIcon.Visible = true;
             releaseUpdateNotifyIcon.ShowBalloonTip(
                 10000,
-                "Codex Usage Overlay Lite 有新版本",
-                "发现 v" + update.LatestVersion + "，点击查看 GitHub Release。",
+                "QuotaBar 有新版本",
+                "发现 v" + update.LatestVersion + "，点击下载更新。",
                 ToolTipIcon.Info);
         }
 
@@ -1471,7 +1483,7 @@ namespace CodexUsageOverlay
             {
                 DialogResult choice = MessageBox.Show(
                     this,
-                    "发现 Codex Usage Overlay Lite v" + update.LatestVersion +
+                    "发现 QuotaBar v" + update.LatestVersion +
                     "。是否下载并自动安装？\r\n\r\n安装包会先通过 SHA-256 校验。",
                     "发现新版本",
                     MessageBoxButtons.YesNo,
@@ -1482,7 +1494,7 @@ namespace CodexUsageOverlay
                     if (UpdateInstaller.TryStartUpdate(update, out error))
                     {
                         MessageBox.Show(this,
-                            "更新安装程序已启动，Overlay 将关闭并完成覆盖更新。",
+                            "QuotaBar 将关闭并安装更新，完成后会自动启动。",
                             "开始更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         Application.Exit();
                         return;

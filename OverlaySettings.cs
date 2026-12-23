@@ -6,7 +6,7 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal sealed class OverlaySettings
     {
@@ -143,7 +143,7 @@ namespace CodexUsageOverlay
             SelectedSettings = current.Clone();
             customColor = Color.FromArgb(current.CustomBackgroundArgb);
 
-            Text = "Codex 用量显示设置";
+            Text = "QuotaBar 设置";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;

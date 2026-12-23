@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal enum ResetRadarStatus
     {
@@ -325,7 +325,7 @@ namespace CodexUsageOverlay
 
             notification = new ResetRadarNotification
             {
-                Title = "Codex · 重置雷达",
+                Title = "QuotaBar · 重置雷达",
                 Body = body,
                 SourceUrl = current.SourceUrl
             };

@@ -4,16 +4,22 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 
-namespace CodexUsageOverlay
+namespace QuotaBar
 {
     internal static class OverlayLauncherProgram
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new OverlayLauncherForm());
+            using (OverlayLauncherForm form = new OverlayLauncherForm())
+            {
+                if (Array.IndexOf(args, "--stop") >= 0)
+                    form.StopOverlayProcesses();
+                else
+                    Application.Run(form);
+            }
         }
     }
 
@@ -29,9 +35,9 @@ namespace CodexUsageOverlay
 
         public OverlayLauncherForm()
         {
-            overlayPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "CodexUsageOverlay.exe");
+            overlayPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "QuotaBar.exe");
 
-            Text = "Codex Usage Overlay Lite";
+            Text = "QuotaBar 控制面板";
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -41,7 +47,7 @@ namespace CodexUsageOverlay
 
             Label title = new Label();
             title.AutoSize = false;
-            title.Text = "Codex Usage Overlay";
+            title.Text = ProductInfo.Name + "   v" + ProductInfo.Version;
             title.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
             title.ForeColor = Color.FromArgb(28, 42, 62);
             title.Location = new Point(26, 20);
@@ -49,7 +55,7 @@ namespace CodexUsageOverlay
 
             Label description = new Label();
             description.AutoSize = false;
-            description.Text = "一键启动、重启和设置悬浮条\r\n打开并聚焦 Codex 后，悬浮条会显示在顶部。";
+            description.Text = "在 Codex 顶部查看剩余额度和重置时间。\r\n切换到其他窗口时，悬浮条会自动隐藏。";
             description.Font = new Font("Microsoft YaHei UI", 9.5f);
             description.ForeColor = Color.FromArgb(80, 96, 116);
             description.Location = new Point(28, 62);
@@ -61,10 +67,10 @@ namespace CodexUsageOverlay
             statusLabel.Location = new Point(28, 112);
             statusLabel.Size = new Size(370, 26);
 
-            Button startButton = CreateButton("启动 Overlay", 28, 158, 112);
+            Button startButton = CreateButton("启动悬浮条", 28, 158, 112);
             startButton.Click += delegate { StartOverlay(); };
 
-            Button restartButton = CreateButton("重启 Overlay", 154, 158, 112);
+            Button restartButton = CreateButton("重启悬浮条", 154, 158, 112);
             restartButton.Click += delegate { RestartOverlay(); };
 
             Button settingsButton = CreateButton("打开设置", 280, 158, 112);
@@ -126,11 +132,6 @@ namespace CodexUsageOverlay
 
             try
             {
-                // A previous installation can leave a same-named process alive.
-                // The shared mutex would make the new process exit immediately,
-                // which looks like the Start button did nothing. Clean up only
-                // same-named Overlay processes, never the Codex application.
-                StopOverlayProcesses();
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = overlayPath,
@@ -141,7 +142,7 @@ namespace CodexUsageOverlay
             }
             catch (Exception exception)
             {
-                ShowError("启动 Overlay 失败", exception);
+                ShowError("启动悬浮条失败", exception);
             }
         }
 
@@ -157,7 +158,7 @@ namespace CodexUsageOverlay
             }
             catch (Exception exception)
             {
-                ShowError("重启 Overlay 失败", exception);
+                ShowError("重启悬浮条失败", exception);
             }
         }
 
@@ -202,14 +203,14 @@ namespace CodexUsageOverlay
             if (File.Exists(overlayPath))
                 return true;
             MessageBox.Show(this,
-                "找不到 CodexUsageOverlay.exe。请重新安装 Overlay。",
+                "找不到 QuotaBar.exe。请重新安装 QuotaBar。",
                 "文件不存在", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
 
         private bool IsOverlayRunning()
         {
-            Process[] overlays = Process.GetProcessesByName("CodexUsageOverlay");
+            Process[] overlays = Process.GetProcessesByName(ProductInfo.Name);
             try
             {
                 foreach (Process overlay in overlays)
@@ -244,16 +245,16 @@ namespace CodexUsageOverlay
             }
         }
 
-        private static void StopOverlayProcesses()
+        internal void StopOverlayProcesses()
         {
-            Process[] overlays = Process.GetProcessesByName("CodexUsageOverlay");
+            Process[] overlays = Process.GetProcessesByName(ProductInfo.Name);
             try
             {
                 foreach (Process overlay in overlays)
                 {
                     try
                     {
-                        if (!overlay.HasExited)
+                        if (!overlay.HasExited && IsCurrentOverlay(overlay))
                         {
                             overlay.CloseMainWindow();
                             if (!overlay.WaitForExit(1500) && !overlay.HasExited)
@@ -276,7 +277,7 @@ namespace CodexUsageOverlay
         private void UpdateStatus()
         {
             bool running = IsOverlayRunning();
-            statusLabel.Text = running ? "● 状态：Overlay 正在运行" : "○ 状态：Overlay 未运行";
+            statusLabel.Text = running ? "● 悬浮条运行中" : "○ 悬浮条未运行";
             statusLabel.ForeColor = running ? Color.FromArgb(23, 139, 78) : Color.FromArgb(120, 92, 40);
             PollUpdateCheck();
         }
@@ -325,7 +326,7 @@ namespace CodexUsageOverlay
 
             DialogResult choice = MessageBox.Show(
                 this,
-                "发现新版本 v" + update.LatestVersion + "。是否下载并自动安装？\r\n\r\n安装包会先通过 SHA-256 校验。",
+                "发现 QuotaBar v" + update.LatestVersion + "。是否下载并自动安装？\r\n\r\n安装包会先通过 SHA-256 校验。",
                 "发现新版本",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information);
@@ -341,7 +342,7 @@ namespace CodexUsageOverlay
             }
 
             MessageBox.Show(this,
-                "更新安装程序已启动，Overlay 将关闭并完成覆盖更新。",
+                "QuotaBar 将关闭并安装更新，完成后会自动启动。",
                 "开始更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Application.Exit();
         }
