@@ -132,18 +132,42 @@ namespace QuotaBar
         }
     }
 
+    internal sealed class UsageRefreshState
+    {
+        public bool IsRefreshing;
+        public DateTime LastAttemptStartedUtc = DateTime.MinValue;
+        public DateTime LastAttemptCompletedUtc = DateTime.MinValue;
+        public bool LastAttemptSucceeded;
+        public int ConsecutiveFailures;
+        public string LastError = String.Empty;
+    }
+
     internal sealed class UsageService : IDisposable
     {
         private readonly object sync = new object();
         private readonly string cachePath;
-        private readonly CodexAppServerClient appServer = new CodexAppServerClient();
+        private readonly IUsageReader appServer;
         private UsageData data;
         private DateTime lastRefreshUtc = DateTime.MinValue;
+        private DateTime lastCompletedRefreshUtc = DateTime.MinValue;
+        private bool lastRefreshSucceeded;
+        private int consecutiveFailures;
         private bool refreshRunning;
+        private bool retryRequested;
 
         public UsageService()
+            : this(new CodexAppServerClient(), AppDataPaths.GetFile("usage-cache.ini"))
         {
-            cachePath = AppDataPaths.GetFile("usage-cache.ini");
+        }
+
+        internal UsageService(IUsageReader appServer, string cachePath)
+        {
+            if (appServer == null)
+                throw new ArgumentNullException("appServer");
+            if (String.IsNullOrWhiteSpace(cachePath))
+                throw new ArgumentException("Cache path is required.", "cachePath");
+            this.appServer = appServer;
+            this.cachePath = cachePath;
             data = CacheStore.Load(cachePath);
         }
 
@@ -153,47 +177,103 @@ namespace QuotaBar
                 return data.Clone();
         }
 
-        public void RequestRefresh(int refreshSeconds, bool force)
+        public UsageRefreshState RefreshState()
         {
-            refreshSeconds = Math.Max(5, Math.Min(3600, refreshSeconds));
-            bool shouldStart = false;
             lock (sync)
             {
-                if (!refreshRunning && (force || (DateTime.UtcNow - lastRefreshUtc).TotalSeconds >= refreshSeconds))
+                return new UsageRefreshState
                 {
-                    refreshRunning = true;
-                    lastRefreshUtc = DateTime.UtcNow;
-                    shouldStart = true;
-                }
+                    IsRefreshing = refreshRunning,
+                    LastAttemptStartedUtc = lastRefreshUtc,
+                    LastAttemptCompletedUtc = lastCompletedRefreshUtc,
+                    LastAttemptSucceeded = lastRefreshSucceeded,
+                    ConsecutiveFailures = consecutiveFailures,
+                    LastError = data.LastError ?? String.Empty
+                };
             }
-            if (!shouldStart)
-                return;
+        }
 
-            ThreadPool.QueueUserWorkItem(delegate
+        public bool RequestRefresh(int refreshSeconds, bool force)
+        {
+            refreshSeconds = Math.Max(5, Math.Min(3600, refreshSeconds));
+            lock (sync)
             {
-                try { RefreshNow(); }
-                finally
+                if (refreshRunning)
                 {
-                    lock (sync)
-                        refreshRunning = false;
+                    // A click during an automatic read opts that read into one retry.
+                    retryRequested |= force;
+                    return false;
                 }
-            });
+                DateTime now = DateTime.UtcNow;
+                if (!force && now >= lastRefreshUtc && (now - lastRefreshUtc).TotalSeconds < refreshSeconds)
+                    return false;
+                refreshRunning = true;
+                retryRequested = force;
+                lastRefreshUtc = now;
+            }
+            if (ThreadPool.QueueUserWorkItem(delegate { RunRefresh(); }))
+                return true;
+            return FinishRefresh(false, "无法启动额度刷新");
         }
 
         public bool RefreshNow()
         {
-            UsageData current;
-            if (appServer.TryReadUsage(out current))
-            {
-                current.LastError = String.Empty;
-                Merge(current);
-                return true;
-            }
             lock (sync)
             {
-                data.LastError = appServer.LastError ?? String.Empty;
+                if (refreshRunning)
+                    return false;
+                refreshRunning = true;
+                retryRequested = true;
+                lastRefreshUtc = DateTime.UtcNow;
             }
-            return false;
+            return RunRefresh();
+        }
+
+        private bool RunRefresh()
+        {
+            try
+            {
+                if (TryRefreshOnce())
+                    return FinishRefresh(true, null);
+
+                appServer.ResetConnection();
+                lock (sync)
+                {
+                    if (!retryRequested)
+                        return FinishRefresh(false, appServer.LastError);
+                }
+                bool recovered = TryRefreshOnce();
+                if (!recovered)
+                    appServer.ResetConnection();
+                return FinishRefresh(recovered, appServer.LastError);
+            }
+            catch (Exception exception)
+            {
+                return FinishRefresh(false, exception.Message);
+            }
+        }
+
+        private bool FinishRefresh(bool succeeded, string error)
+        {
+            lock (sync)
+            {
+                refreshRunning = false;
+                lastCompletedRefreshUtc = DateTime.UtcNow;
+                lastRefreshSucceeded = succeeded;
+                consecutiveFailures = succeeded ? 0 : consecutiveFailures + 1;
+                data.LastError = succeeded ? String.Empty : error ?? String.Empty;
+            }
+            return succeeded;
+        }
+
+        private bool TryRefreshOnce()
+        {
+            UsageData current;
+            if (!appServer.TryReadUsage(out current))
+                return false;
+            current.LastError = String.Empty;
+            Merge(current);
+            return true;
         }
 
         private void Merge(UsageData incoming)
@@ -248,6 +328,10 @@ namespace QuotaBar
         private DateTimeOffset? resetRadarDisplayNow;
         private float dpiScale = 1f;
         private bool radarBannerDismissed;
+        private bool usageRefreshRequested;
+        private DateTime usageRefreshTrackedAttemptUtc;
+        private string usageRefreshFeedback = String.Empty;
+        private DateTime usageRefreshFeedbackUntilUtc;
         private string settingsRevision;
         private bool rightDownStartedInMainUsage;
         private Rectangle renderedMainUsageBounds = Rectangle.Empty;
@@ -356,6 +440,7 @@ namespace QuotaBar
             // Keep the local usage cache fresh even while the overlay is hidden.
             // Visibility follows the focused Codex window, but synchronization
             // must not stop just because another application has focus.
+            UpdateUsageRefreshFeedback();
             service.RequestRefresh(settings.RefreshSeconds, false);
 
             IntPtr foregroundWindow = NativeMethods.GetForegroundWindow();
@@ -1032,6 +1117,26 @@ namespace QuotaBar
                     new Rectangle(RefreshPlusBounds.Left, RefreshPlusBounds.Top - 1,
                         RefreshPlusBounds.Width, RefreshPlusBounds.Height), center);
 
+                Color usageRefreshFill = boxColor;
+                Color usageRefreshBorder = borderColor;
+                if (usageRefreshRequested)
+                    usageRefreshFill = Color.FromArgb(78, textColor.R, textColor.G, textColor.B);
+                else if (String.Equals(usageRefreshFeedback, "已刷新", StringComparison.Ordinal))
+                {
+                    usageRefreshFill = Color.FromArgb(72, 27, 154, 102);
+                    usageRefreshBorder = Color.FromArgb(220, 71, 205, 151);
+                }
+                else if (String.Equals(usageRefreshFeedback, "刷新失败", StringComparison.Ordinal))
+                {
+                    usageRefreshFill = Color.FromArgb(72, 196, 71, 85);
+                    usageRefreshBorder = Color.FromArgb(220, 234, 127, 139);
+                }
+                DrawInlineBox(graphics, UsageRefreshBounds, usageRefreshFill, usageRefreshBorder);
+                string usageRefreshText = usageRefreshRequested
+                    ? "刷新中..."
+                    : (String.IsNullOrWhiteSpace(usageRefreshFeedback) ? "刷新额度" : usageRefreshFeedback);
+                graphics.DrawString(usageRefreshText, valueFont, textBrush, UsageRefreshBounds, center);
+
                 DrawResetRadarPanel(graphics, textColor, borderColor, visualSettings);
 
                 graphics.DrawString(ProductInfo.Name + "   v" + ProductInfo.Version, valueFont, textBrush,
@@ -1171,7 +1276,15 @@ namespace QuotaBar
         private Rectangle BackgroundLabelBounds { get { return new Rectangle(16, 104, 74, 27); } }
         private Rectangle BackgroundColorBounds { get { return new Rectangle(92, 104, 174, 27); } }
         private Rectangle RefreshLabelBounds { get { return new Rectangle(280, 104, 72, 27); } }
-        private Rectangle RefreshValueBounds { get { return new Rectangle(354, 104, Math.Max(100, CanvasWidth - 370), 27); } }
+        private Rectangle UsageRefreshBounds { get { return new Rectangle(Math.Max(510, CanvasWidth - 112), 104, 96, 27); } }
+        private Rectangle RefreshValueBounds
+        {
+            get
+            {
+                int right = UsageRefreshBounds.Left - 8;
+                return new Rectangle(354, 104, Math.Max(140, right - 354), 27);
+            }
+        }
         private Rectangle RefreshMinusBounds { get { Rectangle box = RefreshValueBounds; return new Rectangle(box.Left, box.Top, 38, box.Height); } }
         private Rectangle RefreshPlusBounds { get { Rectangle box = RefreshValueBounds; return new Rectangle(box.Right - 38, box.Top, 38, box.Height); } }
         private Rectangle ResetRadarPanelBounds { get { return new Rectangle(16, 140, Math.Max(180, CanvasWidth - 32), 46); } }
@@ -1346,6 +1459,7 @@ namespace QuotaBar
             if (ResetRadarRefreshBounds.Contains(logicalLocation)) RequestRadarRefresh();
             else if (ResetNotificationBounds.Contains(logicalLocation)) ToggleResetNotifications();
             else if (ResetSourceBounds.Contains(logicalLocation)) OpenRadarSource();
+            else if (UsageRefreshBounds.Contains(logicalLocation)) RequestUsageRefresh();
             else if (FontPreviousBounds.Contains(logicalLocation)) CycleFont(-1);
             else if (FontNextBounds.Contains(logicalLocation)) CycleFont(1);
             else if (FontSizeMinusBounds.Contains(logicalLocation)) ChangeFontSize(-0.5f);
@@ -1470,6 +1584,46 @@ namespace QuotaBar
             resetRadarService.RequestRefresh(true);
             resetRadar = resetRadarService.Snapshot();
             RefreshInlinePanel();
+        }
+
+        private void RequestUsageRefresh()
+        {
+            service.RequestRefresh(settings.RefreshSeconds, true);
+            UsageRefreshState current = service.RefreshState();
+            usageRefreshRequested = true;
+            usageRefreshTrackedAttemptUtc = current.LastAttemptStartedUtc;
+            usageRefreshFeedback = String.Empty;
+            usageRefreshFeedbackUntilUtc = DateTime.MinValue;
+            RefreshInlinePanel();
+        }
+
+        private void UpdateUsageRefreshFeedback()
+        {
+            bool changed = false;
+            DateTime nowUtc = DateTime.UtcNow;
+            if (usageRefreshRequested)
+            {
+                UsageRefreshState state = service.RefreshState();
+                if (!state.IsRefreshing &&
+                    state.LastAttemptCompletedUtc >= usageRefreshTrackedAttemptUtc &&
+                    usageRefreshTrackedAttemptUtc != DateTime.MinValue)
+                {
+                    usageRefreshRequested = false;
+                    usageRefreshFeedback = state.LastAttemptSucceeded ? "已刷新" : "刷新失败";
+                    usageRefreshFeedbackUntilUtc = nowUtc.AddSeconds(4);
+                    changed = true;
+                }
+            }
+            else if (!String.IsNullOrWhiteSpace(usageRefreshFeedback) &&
+                nowUtc >= usageRefreshFeedbackUntilUtc)
+            {
+                usageRefreshFeedback = String.Empty;
+                usageRefreshFeedbackUntilUtc = DateTime.MinValue;
+                changed = true;
+            }
+
+            if (changed && settingsExpanded)
+                RefreshInlinePanel();
         }
 
         private void ApplyNotificationVisibility()

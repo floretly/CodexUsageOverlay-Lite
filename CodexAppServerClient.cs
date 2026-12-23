@@ -8,7 +8,14 @@ using System.Web.Script.Serialization;
 
 namespace QuotaBar
 {
-    internal sealed class CodexAppServerClient : IDisposable
+    internal interface IUsageReader : IDisposable
+    {
+        string LastError { get; }
+        bool TryReadUsage(out UsageData usage);
+        void ResetConnection();
+    }
+
+    internal sealed class CodexAppServerClient : IUsageReader
     {
         // The first app-server request can be slower while the CLI initializes
         // its local state or refreshes the model catalog.
@@ -21,6 +28,12 @@ namespace QuotaBar
         private bool initialized;
 
         public string LastError { get; private set; }
+
+        public void ResetConnection()
+        {
+            lock (gate)
+                ResetProcess();
+        }
 
         public bool TryReadUsage(out UsageData usage)
         {
@@ -66,7 +79,9 @@ namespace QuotaBar
                 return true;
 
             ResetProcess();
-            outputLines = new BlockingCollection<string>();
+            // Late callbacks from the previous process must not touch a new connection.
+            BlockingCollection<string> queue = new BlockingCollection<string>();
+            outputLines = queue;
             ProcessStartInfo startInfo = CreateStartInfo(ResolveCodexExecutable());
             startInfo.UseShellExecute = false;
             startInfo.CreateNoWindow = true;
@@ -82,9 +97,6 @@ namespace QuotaBar
             {
                 if (eventArgs.Data == null)
                     return;
-                BlockingCollection<string> queue = outputLines;
-                if (queue == null)
-                    return;
                 try { queue.Add(eventArgs.Data); }
                 catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }
@@ -92,9 +104,6 @@ namespace QuotaBar
             process.ErrorDataReceived += delegate { };
             process.Exited += delegate
             {
-                BlockingCollection<string> queue = outputLines;
-                if (queue == null)
-                    return;
                 try { queue.CompleteAdding(); }
                 catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }

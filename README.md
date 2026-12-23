@@ -2,7 +2,7 @@
 
 **在 Windows 的 Codex 窗口顶部查看剩余额度和重置时间。** 移动窗口、最大化或切换显示器时，额度条会跟着移动。切换到其他应用时，它会自动隐藏。
 
-[下载 QuotaBar v1.0.20](https://github.com/floretly/QuotaBar/releases/download/v1.0.20/QuotaBar-Setup-1.0.20.exe) · [SHA-256 校验文件](https://github.com/floretly/QuotaBar/releases/download/v1.0.20/SHA256SUMS.txt) · [全部版本](https://github.com/floretly/QuotaBar/releases)
+[下载 QuotaBar v1.0.21](https://github.com/floretly/QuotaBar/releases/download/v1.0.21/QuotaBar-Setup-1.0.21.exe) · [SHA-256 校验文件](https://github.com/floretly/QuotaBar/releases/download/v1.0.21/SHA256SUMS.txt) · [全部版本](https://github.com/floretly/QuotaBar/releases)
 
 ![QuotaBar 彩字主题预览，依次显示 5 小时额度、周额度、重置券、累计 Token 和重置雷达](docs/images/themes/rainbow-text-collapsed.png)
 
@@ -22,7 +22,7 @@
 ## 安装和升级
 
 1. 在 Windows 10 或 11 上打开 Codex 桌面应用并登录。QuotaBar 使用本机 Codex CLI 的 `app-server` 接口读取用量，需要可用的 CLI 和 .NET Framework 4.x。
-2. 运行 `QuotaBar-Setup-1.0.20.exe`。安装程序只为当前用户安装，创建桌面和登录时自动启动的快捷方式，无需管理员权限。
+2. 运行 `QuotaBar-Setup-1.0.21.exe`。安装程序只为当前用户安装，创建桌面和登录时自动启动的快捷方式，无需管理员权限。
 3. 启动 QuotaBar，点击 Codex 窗口。多窗口时，额度条跟随当前获得焦点的窗口。
 
 **正在使用 QuotaBar v1.0.19** 的用户可以打开桌面的 **QuotaBar 控制面板 → 检查更新**，或点击系统更新通知。v1.0.18 及更早版本只识别原仓库地址，需要从 [QuotaBar 发布页](https://github.com/floretly/QuotaBar/releases/latest) 手动下载并覆盖安装一次。
@@ -40,13 +40,14 @@
 | 操作 | 效果 |
 | --- | --- |
 | 点击右侧齿轮 | 展开设置，调整字体、字号、主题和自动刷新间隔，点击“保存”生效 |
+| 点击齿轮面板里的“刷新额度” | 立即读取当前账户额度，无需等待自动刷新或点击保存 |
 | 点击雷达状态 | 有活动公告时重新打开提醒卡片，其他时候立即检测或重连 |
 | 关闭提醒卡片 | 记住已关闭的公告，出现新公告时再提示 |
 | 右键点击额度数字所在区域 | 退出 QuotaBar，Codex 继续运行 |
 
 字号默认为 8.5 pt，可在 7.5–11 pt 之间以 0.5 pt 调整。自动刷新默认为 15 秒，可设为 5–3600 秒。外观支持荧光蓝、磨砂、渐变橙、渐变粉、彩字和自定义颜色。
 
-![QuotaBar 展开的设置面板，展示字体、外观、刷新间隔和重置雷达设置](docs/images/themes/neon-blue-expanded.png)
+![QuotaBar 展开的设置面板，展示字体、外观、刷新间隔、刷新额度按钮和重置雷达设置](docs/images/themes/neon-blue-expanded.png)
 
 重置雷达读取 [Did Codex Reset](https://didcodexreset.com/zh.html) 的非官方公开公告，支持 Windows 通知。公告时间供参考，具体额度和重置时间以账户返回的数据为准。雷达离线时，个人额度仍可独立刷新。
 
@@ -63,6 +64,8 @@
 在控制面板中确认 QuotaBar 正在运行，再还原并点击 Codex 窗口。最小化或切换到其他应用后，额度条会隐藏，后台仍会刷新缓存。
 
 ### 额度没有更新
+
+打开 **齿轮 → 刷新额度**。读取期间按钮显示“刷新中…”，结束后显示“已刷新”或“刷新失败”，4 秒后恢复。正在自动刷新时手动点击，会共用当前请求。首次读取失败后会重建本地 Codex 连接并重试一次，仍然失败则保留上次可信的额度。个人额度刷新与重置雷达的“立即重连”互相独立。
 
 从 QuotaBar 控制面板打开安装目录，在该目录启动 PowerShell 并运行诊断。
 
@@ -106,7 +109,7 @@ codex login --device-auth
 可在下载目录中执行静默安装。
 
 ```powershell
-.\QuotaBar-Setup-1.0.20.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+.\QuotaBar-Setup-1.0.21.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
 ```
 
 如需从源码构建，在仓库根目录运行测试与构建脚本。脚本使用 Windows 自带的 .NET Framework 编译器。

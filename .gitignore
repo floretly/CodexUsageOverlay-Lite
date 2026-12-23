@@ -19,7 +19,7 @@ installer-assets/app-icon-new.png
 
 # Keep only the current distributable installer
 /dist/*
-!/dist/QuotaBar-Setup-1.0.20.exe
+!/dist/QuotaBar-Setup-1.0.21.exe
 !/dist/SHA256SUMS.txt
 
 # Windows and editor files

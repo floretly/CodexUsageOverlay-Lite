@@ -69,6 +69,10 @@ internal static class ResetRadarTests
         Run("current GitHub release does not prompt", GitHubReleaseUpdateTests.CurrentReleaseDoesNotPrompt);
         Run("GitHub release URL allowlist is strict", GitHubReleaseUpdateTests.ReleaseUrlAllowlistIsStrict);
         Run("GitHub installer URL uses release version", GitHubReleaseUpdateTests.InstallerDownloadUrlUsesReleaseVersion);
+        Run("manual usage refresh reconnects and retries", UsageRefreshRecoveryTests.ManualRefreshReconnectsAndRetries);
+        Run("automatic usage failure resets stale connection", UsageRefreshRecoveryTests.AutomaticFailureResetsConnectionForNextAttempt);
+        Run("clicks during automatic refresh share one retry", UsageRefreshRecoveryTests.ClickDuringAutomaticRefreshSharesOneRetry);
+        Run("failed manual retry keeps trusted quota and cache", UsageRefreshRecoveryTests.FailedRetryKeepsTrustedCache);
 
         Console.WriteLine(failures == 0 ? "All reset radar tests passed." : failures + " reset radar test(s) failed.");
         return failures == 0 ? 0 : 1;
